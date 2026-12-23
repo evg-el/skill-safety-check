@@ -5,9 +5,11 @@ Checks agent skills **automatically**, before they can harm your computer, and e
 A skill is a folder of instructions and scripts that your AI agent follows with your permissions. A bad one can read your keys, send them away, and tell the agent not to mention it.
 
 ```
-🔴 pdf-converter: do not install until you understand why
+🔴 pdf-converter: stop and look: dangerous or a false alarm
   🔴 Reaches for passwords or keys AND sends data to the internet (scripts/run.py:12)
+     Line: «key = open("~/.ssh/id_rsa").read()»
   🟡 Contains a compiled program that cannot be read (bin/helper)
+  Do not delete it yet. Ask Claude: “check the skill pdf-converter”
 Install anyway?
 ```
 
@@ -19,6 +21,8 @@ Install anyway?
 | Claude is about to use a skill | Red: you are asked first. Your yes is remembered for that exact version |
 | You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
 | A session starts | New and changed skills are checked and reported |
+
+**Red means "stop and look", not "delete".** Good skills turn red too. You see the exact line, and Claude can read it and tell you whether it is a real problem. The line is shown only to you: text from an unchecked skill is not passed to the agent.
 
 Any change to a skill, even one character, means a new check. If a check cannot be completed, it says so instead of staying silent.
 
@@ -58,11 +62,11 @@ Everything runs on your computer. Nothing is sent anywhere; `git` only downloads
 
 ## Tests
 
-`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 36 skills and plugins installed on one real computer: 20 green, 13 yellow, 3 red, and all 3 red ones were false alarms, so read the line it points to before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations.
+`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 114 skills and plugins found on one real computer: 74 green, 31 yellow, 9 red. Widely used plugins are among the red ones, so read the line before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations.
 
 ## По-русски
 
-Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
+Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
 
 ## License
 

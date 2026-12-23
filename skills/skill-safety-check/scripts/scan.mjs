@@ -81,12 +81,12 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     const def = STRUCTURE[id] || RULES.find(r => r.id === id);
     const level = extra?.level || def.level;
     const key = id + level;
-    if (!found.has(key)) found.set(key, { id, level, en: def.en, ru: def.ru, places: [], count: 0 });
+    if (!found.has(key)) found.set(key, { id, level, en: def.en, ru: def.ru, places: [], count: 0, quote: extra?.quote });
     const f = found.get(key);
     f.count++;
     if (f.places.length < 5) f.places.push(line ? `${file}:${line}` : file);
   };
-  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', description = '';
+  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', pluginName = '', description = '';
 
   for (const e of walk(root)) {
     const rel = path.relative(root, e.file).split(path.sep).join('/');
@@ -122,6 +122,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     if (looksBinary(buf)) { if (!MEDIA.test(rel)) add('binary', rel); continue; }
 
     const text = buf.toString('utf8');
+    if (rel === '.claude-plugin/plugin.json') try { pluginName = String(JSON.parse(text).name || ''); } catch {}
     const isCode = CODE.test(rel) || /^#!/.test(text);
     if (/(?:^|\/)SKILL\.md$/i.test(rel)) {
       const fm = frontmatter(text);
@@ -141,7 +142,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       const at = no;
       no += (raw.match(/\u0001/g) || []).length;
       if (Date.now() > deadline) { incomplete = true; break; }
-      if (/[\u{E0020}-\u{E007F}]/u.test(raw.replace(/\u{1F3F4}[\u{E0020}-\u{E007F}]+/gu, '')) || /[\u202A-\u202E\u2066-\u2069]/.test(raw) || /[\u200B\u2060\u2062-\u2064]{4,}/.test(raw)) add('hidden-text', rel, at);
+      if (/[\u{E0020}-\u{E007F}]/u.test(raw.replace(/\u{1F3F4}[\u{E0020}-\u{E007F}]+/gu, '')) || /[\u202A-\u202E\u2066-\u2069]/.test(raw) || /[\u200B\u2060\u2062-\u2064]{4,}/.test(raw)) add('hidden-text', rel, at, { quote: quote(raw) });
       if (/\S[ \t]{300,}\S/.test(raw)) add('pushed-away', rel, at);
       if (/\.md$/i.test(rel) && /^#{1,6}\s/.test(raw)) heading = raw;
       if (/\.md$/i.test(rel) && /(?:^|\s)!`[^`\n]+`/.test(raw)) add('runs-on-load', rel, at);
@@ -154,22 +155,23 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
           if (!r.talk && comment?.test(raw)) continue; // comments cannot run, but can still talk to the agent
           if (!variants.some(v => r.re.test(v))) continue;
           const mild = r.mild && !variants.some(v => r.re.test(r.mild(v, heading)));
-          add(r.id, rel, at, mild ? { level: 'yellow' } : undefined);
-          if (r.id === 'secrets' && !secretAt) secretAt = `${rel}:${at}`;
+          const text = variants.find(v => r.re.test(v)), line = quote(text, r.re.exec(text).index);
+          add(r.id, rel, at, { quote: line, ...(mild && { level: 'yellow' }) });
+          if (r.id === 'secrets') secretAt ||= { place: `${rel}:${at}`, quote: line };
         }
         if (!netAt && !comment?.test(raw) && variants.some(sendsOut)) netAt = `${rel}:${at}`;
         for (const t of decoded(part)) {
-          if (RULES.some(r => !r.code && r.re.test(t)) || sendsOut(t)) add('hidden-payload', rel, at);
+          if (RULES.some(r => !r.code && r.re.test(t)) || sendsOut(t)) add('hidden-payload', rel, at, { quote: quote(t) });
         }
         if (raw.length <= 4000) break;
       }
     }
   }
-  if (secretAt && netAt) { add('secrets-and-network', secretAt); add('secrets-and-network', netAt); }
+  if (secretAt && netAt) { add('secrets-and-network', secretAt.place, 0, secretAt); add('secrets-and-network', netAt); }
   if (incomplete) add('incomplete', '.');
   const findings = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'red' ? -1 : 1));
   const level = findings.some(f => f.level === 'red') ? 'red' : findings.length ? 'yellow' : 'green';
-  return { name: name || path.basename(root), description, path: root, files, level, incomplete, partial, hash: hash.digest('hex'), findings };
+  return { name: pluginName || name || path.basename(root), description, path: root, files, level, incomplete, partial, hash: hash.digest('hex'), findings };
 }
 
 // ---------- getting a skill into quarantine ----------
@@ -240,13 +242,21 @@ export function scanAny(src, { pick, cwd = process.cwd() } = {}) {
 }
 
 export const ICON = { red: '🔴', yellow: '🟡', green: '🟢' };
-export function render(r, l = lang()) {
+// quotes: show the line itself. It is text from the checked skill, so only for a person, never for the agent.
+export function render(r, l = lang(), quotes = false) {
   const ru = l === 'ru';
-  const head = { red: ru ? 'не ставь, пока не разберёшься' : 'do not install until you understand why', yellow: ru ? 'есть на что посмотреть' : 'worth a look', green: ru ? 'ничего подозрительного не нашёл' : 'nothing suspicious found' }[r.level];
+  const head = { red: ru ? 'остановись и посмотри: опасно или ложная тревога' : 'stop and look: dangerous or a false alarm', yellow: ru ? 'есть на что посмотреть' : 'worth a look', green: ru ? 'ничего подозрительного не нашёл' : 'nothing suspicious found' }[r.level];
   const out = [`${ICON[r.level]} ${plain(r.name)}: ${head}`];
-  for (const f of r.findings) out.push(`  ${ICON[f.level]} ${f[l]} (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})`);
+  for (const f of r.findings) {
+    out.push(`  ${ICON[f.level]} ${f[l]} (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})`);
+    if (quotes && f.level === 'red' && f.quote) out.push(quoted(f, l));
+  }
+  if (quotes && r.level === 'red') out.push(advice(r, l));
   return out.join('\n');
 }
+export const quoted = (f, l) => `     ${l === 'ru' ? 'Строка' : 'Line'}: «${f.quote}»`;
+export const advice = (r, l) => `  ${l === 'ru' ? `Не удаляй сразу. Попроси Claude: «проверь скилл ${plain(r.name)}»` : `Do not delete it yet. Ask Claude: “check the skill ${plain(r.name)}”`}`;
+const quote = (s, at = 0) => { const a = Math.max(0, at - 40); return (a ? '…' : '') + s.slice(a, a + 400).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 140); };
 // Names come from the checked skill, so keep them short and harmless
 export const plain = (s, n = 60) => String(s).replace(/[^\p{L}\p{N} ._:/@-]/gu, '').slice(0, n);
 
@@ -256,9 +266,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   if (!src) { console.error('usage: node scan.mjs <folder | file.zip | GitHub link | owner/repo> [--json]'); process.exit(2); }
   try {
     const { root, fetched, results } = scanAny(src);
-    if (args.includes('--json')) console.log(JSON.stringify({ root, results }, null, 2));
+    if (args.includes('--json')) console.log(JSON.stringify({ root, results }, (k, v) => (k === 'quote' ? undefined : v), 2));
     else {
-      console.log(results.map(r => render(r)).join('\n\n'));
+      console.log(results.map(r => render(r, lang(), true)).join('\n\n'));
       if (fetched) console.log(`\n${lang() === 'ru' ? 'Копия для чтения, ничего не запускалось' : 'Copy for reading, nothing was run'}: ${root}`);
     }
     process.exit(results.some(r => r.level === 'red') ? 1 : 0);

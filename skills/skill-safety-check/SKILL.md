@@ -43,6 +43,14 @@ The user is usually not a security person. Your job is to tell them what a skill
    - Advice is one of: do not install / install if the yellow points are fine with you / nothing suspicious found
    - If a scanner finding was a false alarm, say so in one line.
 
+## A red skill the user already has or needs
+
+Red means "stop and look", not "delete". Many red findings are false alarms.
+
+1. Find it: a skill is in one of the folders below, a plugin is at its `installPath` in `~/.claude/plugins/installed_plugins.json`.
+2. Open every red line, and the file around it. Say what it really does and what starts it: a hook, a command, `SKILL.md`, another file, or nothing you could find.
+3. Give one verdict per red line: **real** or **false alarm**, with the reason. Advise removing the skill only if a real one does not fit its purpose.
+
 ## Already installed skills
 
 Run the scanner on each folder in `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`. Report only red and yellow ones, then the count of the rest. If a red skill has already been used, tell the user it may have run: suggest removing it and changing the passwords or keys it reached for.
