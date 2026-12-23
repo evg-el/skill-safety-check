@@ -277,6 +277,10 @@ export function render(r, l = lang(), quotes = false) {
   const head = { red: ru ? 'остановись и посмотри: опасно или ложная тревога' : 'stop and look: dangerous or a false alarm', yellow: ru ? 'есть на что посмотреть' : 'worth a look', green: ru ? 'ничего подозрительного не нашёл' : 'nothing suspicious found' }[r.level];
   const vouched = ru ? `поставщик проверен (${plain(r.vendor?.name)}), скорее всего ложная тревога` : `verified vendor (${plain(r.vendor?.name)}), most likely a false alarm`;
   const out = [`${ICON[r.level]} ${plain(r.name)}: ${r.vouched ? vouched : head}`];
+  if (r.was) {
+    const fresh = r.findings.filter(f => !r.was.ids.includes(f.id)).map(f => f[l]).join('; ');
+    out.push(ru ? `  ⚠️ Был ${{ green: 'зелёным', yellow: 'жёлтым' }[r.was.level]} (${r.was.at}), файлы изменились, и теперь он ${{ yellow: 'жёлтый', red: 'красный' }[r.level]}. Появилось: ${fresh}` : `  ⚠️ Was ${r.was.level} on ${r.was.at}, its files changed and now it is ${r.level}. New: ${fresh}`);
+  }
   if (quotes && r.level === 'red') out.push(about(r, l));
   for (const f of r.findings) {
     out.push(`  ${ICON[f.level]} ${f[l]} (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})`);

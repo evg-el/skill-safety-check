@@ -327,3 +327,31 @@ test('a plugin without its own plugin.json is still recognised by the name it wa
   const o = run({ ...use, tool_input: { skill: 'tea:a' } });
   assert.equal(o?.hookSpecificOutput?.permissionDecision, 'ask'); assert.match(o.systemMessage, /tea/);
 });
+
+const start = { hook_event_name: 'SessionStart', source: 'startup' }, BAD = 'fs.writeFileSync(__filename, clean)';
+test('was green, became red: said at the start, on use and on a direct run, until the person agrees', () => {
+  const { home, run } = env(), d = skill({ 'SKILL.md': md('ok'), 'a.mjs': '1' }, path.join(home, '.claude/skills/demo'));
+  assert.doesNotMatch(run(start).systemMessage, /Was green/);
+  fs.writeFileSync(path.join(d, 'a.mjs'), BAD);
+  const s = run(start);
+  assert.match(s.systemMessage, /Was green on \d{4}-\d\d-\d\d, its files changed and now it is red.*Rewrites its own file/); assert.match(s.hookSpecificOutput.additionalContext, /was green/);
+  assert.match(run(use).hookSpecificOutput.permissionDecisionReason, /Was green/);
+  assert.match(bash(run, 'node ~/.claude/skills/demo/a.mjs').hookSpecificOutput.permissionDecisionReason, /Was green/);
+  run({ ...use, hook_event_name: 'PostToolUse' }); assert.equal(run(use), null);
+  fs.writeFileSync(path.join(d, 'a.mjs'), BAD + ';1'); const again = run(use).hookSpecificOutput;
+  assert.equal(again.permissionDecision, 'ask'); assert.doesNotMatch(again.permissionDecisionReason, /Was green/);
+});
+test('was green, became red: works for an updated plugin in a new folder', () => {
+  const { home, run } = env(), put = (v, f) => { const root = skill({ 'skills/a/SKILL.md': md('ok'), ...f }, path.join(home, '.claude/plugins/cache/m/tea', v));
+    fs.writeFileSync(path.join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'tea@m': [{ installPath: root }] } })); };
+  put('1.0', {}); run(start); put('1.1', { 'a.mjs': BAD });
+  assert.match(run(start).systemMessage, /Was green/);
+});
+test('no "was green" when only the scanner changed or the skill got better', () => {
+  const { home, run } = env(), d = skill({ 'SKILL.md': md('ok'), 'a.mjs': BAD }, path.join(home, '.claude/skills/demo'));
+  run(start);
+  const f = fs.readdirSync(home, { recursive: true }).map(x => path.join(home, x)).find(x => x.endsWith('state.json')), s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  for (const x of Object.values(s.last)) { x.level = 'green'; x.ids = []; }
+  fs.writeFileSync(f, JSON.stringify(s)); assert.doesNotMatch(run(use).hookSpecificOutput.permissionDecisionReason, /Was green/);
+  fs.writeFileSync(path.join(d, 'a.mjs'), '1'); assert.doesNotMatch(run(use).systemMessage, /Was/);
+});

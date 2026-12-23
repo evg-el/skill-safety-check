@@ -23,6 +23,7 @@ Install anyway?
 | You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
 | Claude is about to remove a skill or plugin with a command | You see what it does, who made it and its colour, then decide |
 | A session starts | New and changed skills are checked and reported |
+| A skill became worse after an update | You are told what colour it was, when, and what appeared. In the December 2026 attack one set of skills was clean for two hours, then got a virus |
 
 **Red means "stop and look", not "delete".** Good skills turn red too. You see the exact line, and Claude can read it and tell you whether it is a real problem. The line is shown only to you: text from an unchecked skill is not passed to the agent.
 
