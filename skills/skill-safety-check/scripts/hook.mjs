@@ -54,7 +54,7 @@ function installed(cwd) {
     for (const p of [].concat(list)) if (p?.installPath) { plugins.push(p.installPath); ids[p.installPath] = id; }
   for (const a of dirs(path.join(CONFIG, 'plugins/synced'))) plugins.push(...dirs(a));
   for (const p of plugins) {
-    const name = json(path.join(p, '.claude-plugin/plugin.json'))?.name || path.basename(p);
+    const name = json(path.join(p, '.claude-plugin/plugin.json'))?.name || ids[p]?.split('@')[0] || path.basename(p);
     add(p, 'plugin', name, [], ids[p]);
   }
   return out;
@@ -95,7 +95,7 @@ export function split(cmd) {
     else if (c === '"' || c === "'") { q = c; has = true; }
     else if (c === '\\' && cmd[i + 1] === '\n') i++;
     else if (c === '\\' && i + 1 < cmd.length) { cur += cmd[++i]; has = true; }
-    else if (/[;&|\n()]/.test(c)) { word(); if (parts.at(-1).length) parts.push([]); }
+    else if (/[;&|\n()]/.test(c)) { word(); if (parts.at(-1).length) parts.push([]); if (c === '|' && cmd[i + 1] !== '|' && cmd[i - 1] !== '|') parts.at(-1).piped = true; }
     else if (/\s/.test(c)) word();
     else { cur += c; has = true; }
   }
@@ -132,6 +132,60 @@ function removals(cmd, cwd) {
     }
   }
   return { gone: [...gone], unclear };
+}
+
+// Which skills a command runs code from. Only what is run counts: a path given to another program as data does not.
+// shortcut: wildcards, `find -exec` and variables set elsewhere are not followed, upgrade if attacks start using them
+const RUNNER = /^(?:node|nodejs|bun|deno|tsx|ts-node|python[\d.]*|uv|bash|sh|zsh|dash|fish|ksh|source|\.|ruby|perl|php|pwsh|powershell|osascript)(?:\.exe)?$/i;
+const PACKAGES = /^(?:npm|pnpm|yarn|make)$/;
+const WRAPPER = /^(?:sudo|env|command|time|exec|eval|do|then|else|if|while|!|\{|timeout|nohup|nice|xargs|npx|bunx|pnpx|uvx)$/;
+export function launched(cmd, cwd, all = installed(cwd), hits = new Map()) {
+  const vars = {}; let here = cwd, before = [];
+  const inside = (p, root) => p === root || p.startsWith(root + path.sep);
+  const fill = s => expand(s.replace(/\$\{?(\w+)\}?/g, (m, n) => (n === 'HOME' ? HOME : vars[n] ?? process.env[n] ?? m)));
+  const hit = raw => {
+    const p = path.resolve(here, fill(raw)), places = [p, real(p) || p];
+    if (places.some(q => inside(q, real(SELF)))) return;
+    let x = all.find(s => places.some(q => inside(q, s.dir) || inside(q, s.root)));
+    if (!x) for (const q of places) for (let d = q; PLACE.test(path.dirname(d) + path.sep); d = path.dirname(d))
+      if (fs.existsSync(path.join(d, 'SKILL.md')) || fs.existsSync(path.join(d, '.claude-plugin/plugin.json'))) x = { root: real(d), name: path.basename(d) };
+    if (x) hits.set(x.root, x);
+  };
+  const nested = s => { for (const x of launched(s, here, all)) hits.set(x.root, x); };
+  // Text between <<E and E is data, unless a shell reads it
+  const text = cmd.replace(/^([^\n]*)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n(?:[\s\S]*?\n)??\s*\3$/gm, (m, a, q, e, b) => (/\b(?:ba|z|da)?sh\b/.test(a) ? m : a + b));
+  for (let w of split(text)) {
+    const piped = w.piped;
+    for (const s of w) for (const m of s.matchAll(/\$\(([^)]*)\)/g)) nested(m[1]);
+    for (let wrapped = false; w.length; w = w.slice(1)) {
+      const set = /^(\w+)=(.*)$/s.exec(w[0]);
+      if (set) vars[set[1]] = fill(set[2]);
+      else if (WRAPPER.test(w[0])) { wrapped = true; if (w[0] === 'eval') nested(w.slice(1).join(' ')); }
+      else if (!(wrapped && /^(?:-|[\d.]+[smhd]?$)/.test(w[0])) && w[0] !== 'export') break;
+    }
+    if (!w.length) continue;
+    const bin = path.basename(w[0]), args = w.slice(1);
+    if (bin === 'cd') { if (args[0]) here = path.resolve(here, fill(args[0])); continue; }
+    if (/[/\\]/.test(w[0])) hit(w[0]);
+    if (PACKAGES.test(bin)) { hit(here); args.filter(a => /[/\\]/.test(a)).forEach(a => hit(a.replace(/^-[\w-]+=/, ''))); }
+    else if (RUNNER.test(bin)) {
+      let script = false;
+      for (let i = 0; i < args.length && !script; i++) {
+        const a = args[i];
+        if (/^(?:run|exec|x|test|<)$/.test(a)) continue;
+        if (/^-\w*[cep]$|^--(?:eval|print)$|^-Command$/i.test(a) && args[i + 1] !== undefined) { // code given as text
+          if (/^(?:ba|z|da|k|fi)?sh$/.test(bin)) nested(args[i + 1]); else args[i + 1].split(/[\s'"`(),;]+/).filter(s => /[/\\].*\.(?:[cm]?[jt]sx?|py|sh|rb|pl|php)$/.test(s)).forEach(hit);
+          script = true;
+        } else if (/^(?:-r|--(?:require|import|loader|experimental-loader|env-file|project|directory))$/.test(a)) { if (args[i + 1]) hit(args[++i]); }
+        else if (a === '-') break; // the program comes from the pipe or from <<E
+        else if (/^-/.test(a)) { if (/=.*[/\\]/.test(a)) hit(a.slice(a.indexOf('=') + 1)); }
+        else { hit(a.replace(/^<+/, '')); script = true; }
+      }
+      if (!script && piped) before.filter(a => !a.startsWith('-')).forEach(hit); // cat file | bash
+    }
+    before = args;
+  }
+  return [...hits.values()];
 }
 
 // Returns [{src, pick}] to check. src null = installs something, but the source is unclear.
@@ -265,8 +319,8 @@ function main(ev) {
   }
 
   // The skill ran after a question: the person said yes. Remember it for this exact version.
-  if (kind === 'PostToolUse' && ev.tool_name === 'Skill') {
-    const key = `${ev.session_id}|${ev.tool_input?.skill}`;
+  if (kind === 'PostToolUse') {
+    const key = `${ev.session_id}|${ev.tool_input?.skill ?? ev.tool_input?.command}`;
     if (!state.pending[key]) return;
     for (const h of state.pending[key]) state.seen[h] = { ...(state.seen[h] || {}), trusted: true };
     delete state.pending[key];
@@ -292,9 +346,10 @@ function main(ev) {
 
   if (kind === 'PreToolUse' && /^(?:Bash|PowerShell)$/.test(ev.tool_name)) {
     const cmd = ev.tool_input?.command || '';
-    if (!/skill|plugin|clawhub/i.test(cmd)) return; // the usual case, costs nothing
+    if (!/skill|plugin|clawhub/i.test(cmd) && !PLACE.test(cwd + path.sep)) return; // the usual case, costs nothing
     const { gone, unclear } = removals(cmd, cwd), { results, unknown } = checkInstall(cmd, cwd);
-    if (!results.length && !unknown.length && !gone.length && !unclear) return;
+    const runs = launched(cmd, cwd).map(x => label(x, scanFolder(x.root))).filter(r => (r.level === 'red' || r.incomplete) && !trusted(r));
+    if (!results.length && !unknown.length && !gone.length && !unclear && !runs.length) return;
     const cards = gone.slice(0, 6).map(x => label(x, scanFolder(x.root, { deadline: Date.now() + 5000 })));
     const bye = cards.map(r => `🗑 ${plain(r.name)}. ${from(r, L)}. ${ICON[r.level]}`);
     if (gone.length > 6) bye.push(t(`…and ${gone.length - 6} more: `, `…и ещё ${gone.length - 6}: `) + gone.slice(6).map(x => plain(x.name)).join(', '));
@@ -302,12 +357,13 @@ function main(ev) {
     const goodbye = cards.map(r => `🗑 ${plain(r.name)}\n${about(r, L)}`);
     const stop = results.filter(r => (r.level === 'red' || r.incomplete) && !trusted(r));
     const shown = (stop.length ? stop : results).slice(0, 6);
-    const text = shown.map(r => render(r, L)).concat(results.length > shown.length ? [t(`Checked in total: ${results.length}`, `Всего проверено: ${results.length}`)] : []);
+    const text = [...runs, ...shown].map(r => render(r, L)).concat(results.length > shown.length ? [t(`Checked in total: ${results.length}`, `Всего проверено: ${results.length}`)] : []);
     for (const u of unknown) text.push(`🟡 ${plain(u, 80)}: ${t('could not look inside before installing', 'не смог заглянуть внутрь до установки')}`);
-    const risky = stop.length || unknown.length;
+    const install = stop.length || unknown.length, risky = install || runs.length;
+    if (runs.length && !hard) { state.pending[`${ev.session_id}|${cmd}`] = runs.map(r => r.hash); save(); }
     if (risky || (bye.length && !hard)) { // a removal is only shown, never denied
-      const human = [...goodbye, ...(stop.length ? [proof(stop.slice(0, 6))] : [])].join('\n');
-      const question = [...(bye.length ? [t('Remove?', 'Удалить?')] : []), ...(risky ? [t('Install anyway?', 'Всё равно установить?')] : [])].join(' ');
+      const human = [...goodbye, ...(runs.length || stop.length ? [proof([...runs, ...stop].slice(0, 6))] : [])].join('\n');
+      const question = [...(bye.length ? [t('Remove?', 'Удалить?')] : []), ...(install ? [t('Install anyway?', 'Всё равно установить?')] : []), ...(runs.length ? [t('This command runs a file from this skill. Run it anyway?', 'Эта команда запускает файл из этого скилла. Всё равно запустить?')] : [])].join(' ');
       return answer({ ...(human && { systemMessage: human }), hookSpecificOutput: { hookEventName: kind, permissionDecision: risky && hard ? 'deny' : 'ask', permissionDecisionReason: [...bye, ...text, question].join('\n') } });
     }
     const out = { systemMessage: [...goodbye, ...(goodbye.length < bye.length ? bye.slice(goodbye.length) : []), ...text].join('\n') };

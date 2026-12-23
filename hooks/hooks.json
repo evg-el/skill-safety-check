@@ -10,7 +10,7 @@
         { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs"], "timeout": 120 } ] }
     ],
     "PostToolUse": [
-      { "matcher": "Skill", "hooks": [
+      { "matcher": "Skill|Bash|PowerShell", "hooks": [
         { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs"], "timeout": 30 } ] }
     ],
     "UserPromptExpansion": [

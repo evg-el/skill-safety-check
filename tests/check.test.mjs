@@ -293,3 +293,37 @@ test('vendor: a company name on a stranger\'s skill is pointed out', () => {
   }
 });
 
+test('running a file of a red skill directly asks too', () => {
+  const { home, cwd, run } = env(), bad = { ...RED['wipe-files'], 'scripts/go.mjs': '1' };
+  skill(bad, path.join(home, '.claude/skills/demo')); skill(bad, path.join(cwd, '.cursor/skills/near'));
+  market(home, 'someone/x', 'tea', { ...RISKY, 'bin/go.sh': 'true' });
+  const f = '~/.claude/skills/demo/scripts/go.mjs';
+  for (const c of [`node ${f}`, `cd ~/.claude/skills/demo && node scripts/go.mjs`, `timeout 5 node "$HOME/.claude/skills/demo/scripts/go.mjs" --json`, `bash -c "node ${f}"`, `D=~/.claude/skills/demo; node "$D/scripts/go.mjs"`, `node < ${f}`,
+    `~/.claude/skills/demo/a.sh`, `ls; . ~/.claude/skills/demo/a.sh`, 'node .claude/skills/none/x.mjs || node .cursor/skills/near/scripts/go.mjs', 'cd ~/.claude/skills/demo && npm test', '~/.claude/plugins/cache/m/tea/bin/go.sh',
+    'cat ~/.claude/skills/demo/a.sh | bash', `node --import ${f} x.mjs`, `node -e "import('${f}')"`, `npx -y tsx ${f}`, 'npm --prefix ~/.claude/skills/demo run x', `X=$(node ${f})`, `echo "$(node ${f})"`, `bash <<E\nnode ${f}\nE`]) {
+    const o = bash(run, c);
+    assert.equal(o?.hookSpecificOutput?.permissionDecision, 'ask', c); assert.match(o.hookSpecificOutput.permissionDecisionReason, /Run it anyway/, c);
+  }
+  assert.equal(bash(run, 'node scripts/go.mjs', { cwd: path.join(home, '.claude/skills/demo') }).hookSpecificOutput.permissionDecision, 'ask');
+  assert.equal(bash(run, `node ${f}`, { permission_mode: 'bypassPermissions' }).hookSpecificOutput.permissionDecision, 'deny');
+});
+test('running: reading a red skill or running a clean one is not disturbed', () => {
+  const { home, run } = env();
+  skill(RED['wipe-files'], path.join(home, '.claude/skills/demo')); skill({ 'SKILL.md': md('ok'), 'go.mjs': '1' }, path.join(home, '.claude/skills/clean')); skill(RED['wipe-files'], path.join(home, 'work/skills/mine'));
+  for (const c of ['cat ~/.claude/skills/demo/a.sh', 'ls -la ~/.claude/skills/demo', 'grep -r x ~/.claude/skills/demo | head', 'node ~/.claude/skills/clean/go.mjs', 'bash ~/work/skills/mine/a.sh', 'echo "node ~/.claude/skills/demo/a.sh"',
+    'node /opt/scan.mjs ~/.claude/skills/demo', 'python3 -I /opt/x.py ~/.claude/skills/demo/a.sh', 'cat > /tmp/n.md <<E\nbash ~/.claude/skills/demo/a.sh\nE', 'cd ~/.claude/skills/demo && git status', 'bash -c "cat ~/.claude/skills/demo/a.sh"',
+    'grep x ~/.claude/skills/demo/a.sh; python3 - <<E\nprint(1)\nE', 'python3 - ~/.claude/skills/demo/a.sh <<E\nprint(1)\nE', `python3 -c "import json;json.load(open('.claude/skills/demo/a.json'))"`, 'ls ~/.claude/skills/demo || bash']) assert.equal(bash(run, c), null, c);
+});
+test('running: a yes is remembered until the skill changes', () => {
+  const { home, run } = env(), d = skill(RED['wipe-files'], path.join(home, '.claude/skills/demo')), c = 'bash ~/.claude/skills/demo/a.sh';
+  const after = () => run({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: c } });
+  assert.equal(after(), null); assert.equal(bash(run, c).hookSpecificOutput.permissionDecision, 'ask');
+  after(); assert.equal(bash(run, c), null);
+  fs.appendFileSync(path.join(d, 'a.sh'), '\ntrue'); assert.equal(bash(run, c).hookSpecificOutput.permissionDecision, 'ask');
+});
+test('a plugin without its own plugin.json is still recognised by the name it was installed under', () => {
+  const { home, run } = env(), root = skill({ ...RED['wipe-files'], 'skills/a/SKILL.md': md('ok') }, path.join(home, '.claude/plugins/cache/m/tea/2.5.1'));
+  fs.writeFileSync(path.join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'tea@m': [{ installPath: root }] } }));
+  const o = run({ ...use, tool_input: { skill: 'tea:a' } });
+  assert.equal(o?.hookSpecificOutput?.permissionDecision, 'ask'); assert.match(o.systemMessage, /tea/);
+});

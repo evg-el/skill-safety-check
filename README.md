@@ -19,6 +19,7 @@ Install anyway?
 |---|---|
 | Claude is about to install a skill or plugin with a command | The source is copied to a temporary folder, read, and removed. Red: you are asked first |
 | Claude is about to use a skill | Red: you are asked first. Your yes is remembered for that exact version |
+| Claude is about to run a file from a skill's folder with a command | Red: you are asked first, even if the skill itself was never opened |
 | You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
 | Claude is about to remove a skill or plugin with a command | You see what it does, who made it and its colour, then decide |
 | A session starts | New and changed skills are checked and reported |
@@ -61,6 +62,7 @@ node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 - **Green does not mean safe.** It means nothing suspicious was found. Research shows that well disguised skills get past scanners, and this one is no exception.
 - It does not see plugins you install yourself through the `/plugin` menu until the next session or first use. A plugin's own hooks may run before that. Check the link first.
 - It recognises common install commands, not every possible one. Missed skills are still checked before first use.
+- The same goes for running a skill's files: wildcards, `find -exec` and a skill copied outside the usual skill folders are not followed.
 - A very large skill is not read completely. You are told so and asked, and if there was no time to look at every file, your yes is not remembered.
 - It marks itself red. Its rules and tests contain the very phrases it looks for, and it makes no exception for its own name, because a bad skill could borrow it.
 - It cannot show anything when you remove a plugin yourself through the `/plugin` menu or delete a folder in Finder.
