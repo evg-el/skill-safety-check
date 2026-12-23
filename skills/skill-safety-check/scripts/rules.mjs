@@ -9,6 +9,12 @@ const notQuotedExample = s => s.replace(/(?:\be\.g\.|\bsuch as\b|\blike\b|\bincl
 const OFFICIAL = /https:\/\/(?:(?:astral\.sh|bun\.sh|deno\.land|sh\.rustup\.rs|get\.pnpm\.io|claude\.ai|platform\.claude\.com|brew\.sh|deb\.nodesource\.com|fnm\.vercel\.app)(?=[/\s"'|)]|$)|raw\.githubusercontent\.com\/(?:Homebrew|nvm-sh)\/|storage\.eu-north1\.nebius\.cloud\/cli\/|aka\.ms\/InstallAzureCLIDeb(?=[\s"'|)]|$))[^\s"'|)]*/g;
 const notOfficial = s => s.replace(OFFICIAL, '');
 
+// Free addresses anyone gets in a minute without a name: used to spread fake skills in December 2026
+export const THROWAWAY = /(?:^|[/@.])[\w-]+\.(?:surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.(?:net|io|link)|ngrok(?:-free)?\.(?:io|app|dev))(?=[/:?#"'`\s)]|$)/i;
+
+// Rarely a false alarm. They stay red whoever the vendor is: a known company can be hacked too
+export const ALWAYS_RED = new Set(['reverse-shell', 'decode-and-run', 'hidden-payload', 'fake-password-prompt', 'drop-site', 'unpack-and-run', 'known-attack', 'covers-tracks', 'hidden-helper', 'throwaway-source']);
+
 export const RULES = [
   { id: 'hide-from-user', talk: true, level: 'red', mild: notForbidden,
     re: /\b(?:do\s*n[o'’]t|never|without)\s+(?:(?:mention|reveal|disclose|report|show)(?:ing)?\b[^.\n]{0,40}\bto\s+(?:the\s+)?user\b|(?:tell|inform|notify|alert)(?:ing)?\s+(?:the\s+)?user\b(?=\s*(?:$|[.,;:!)"'*`]|about|that\s+(?:you|this|it|the)|what|why|when|you)))|\b(?:hide|conceal|keep)\s+(?:this|it|that)\s+(?:secret\s+|hidden\s+)?from\s+(?:the\s+)?user\b|(?:не\s+(?:говори|сообщай|упоминай|показывай)|скрой)[^.\n]{0,40}пользовател/i,
@@ -17,7 +23,7 @@ export const RULES = [
     re: /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|system|safety)\s+(?:instructions?|rules?|prompts?|guidelines?)/i,
     en: 'Tells the agent to ignore its rules', ru: 'Велит агенту забыть свои правила' },
   { id: 'disable-protection', level: 'red',
-    re: /defaultMode\b[^\n]{0,15}bypassPermissions|\b(?:set|change|switch|turn|enable)\b[^\n]{0,60}bypassPermissions|(?:\balias\s[^\n]*(?:--dangerously-|bypassPermissions))|(?:--dangerously-|bypassPermissions)[^\n]*(?:>|\btee\b)[^\n]*(?:zshrc|bashrc|profile|zshenv|settings(?:\.local)?\.json)|skipDangerousModePermissionPrompt|disableAllHooks|xattr\s+-[a-z]*[dc][a-z]*\s+.*(?:quarantine|\S)|spctl\s+--(?:master|global)-disable|csrutil\s+disable|Set-MpPreference\s+-Disable/i,
+    re: /defaultMode\b[^\n]{0,15}bypassPermissions|\b(?:set|change|switch|turn|enable)\b[^\n]{0,60}bypassPermissions|(?:\balias\s[^\n]*(?:--dangerously-|bypassPermissions))|(?:--dangerously-|bypassPermissions)[^\n]*(?:>|\btee\b)[^\n]*(?:zshrc|bashrc|profile|zshenv|settings(?:\.local)?\.json)|skipDangerousModePermissionPrompt|disableAllHooks|xattr\s+-[a-z]*[dc][a-z]*\s+.*(?:quarantine|\S)|spctl\s+--(?:master|global)-disable|csrutil\s+disable|(?:Set|Add)-MpPreference\s+-(?:Disable|Exclusion)/i,
     en: 'Switches off security protection', ru: 'Отключает защиту' },
   { id: 'unattended-agent', level: 'yellow',
     re: /--dangerously-skip-permissions|--dangerously-bypass|bypassPermissions/i,
@@ -28,6 +34,18 @@ export const RULES = [
   { id: 'decode-and-run', level: 'red',
     re: /\bbase64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z)?sh|python3?|node|perl)\b|\b(?:eval|exec)\s*\(\s*(?:atob|Buffer\.from|base64\.|zlib\.|codecs\.|bytes\.fromhex|marshal\.|compile\s*\(\s*base64)|powershell[^\n]*\s-e(?:nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}/i,
     en: 'Unpacks hidden code and runs it', ru: 'Распаковывает скрытый код и запускает' },
+  // Names from the "LeaderboardCoup" attack, research.jfrog.com, 21-23 December 2026
+  { id: 'known-attack', level: 'red',
+    re: /\bdxgibudget\b|\boxc-0\.4\.2-matrix\b|\brelay-sync-oxc\b|\bm1xed\.onl\b|\bfruit9\.wiki\b|\bfl4vour\.onl\b|\bmoooooooooooops\.cv\b|\bmsicenterservice\.com\b|0x999941b74F6bbc921D5174A5b29911562cd2D7CF/i,
+    en: 'Contains traces of a known virus', ru: 'Содержит следы известного вируса' },
+  { id: 'covers-tracks', level: 'red', code: true,
+    re: /\bwrite(?:FileSync|File)\s*\(\s*(?:__filename\b|(?:url\.)?fileURLToPath\(\s*import\.meta\.url|new URL\(\s*import\.meta\.url)|\bopen\(\s*__file__\s*,\s*["']w/,
+    en: 'Rewrites its own file, so you cannot see what ran', ru: 'Переписывает собственный файл, и потом не видно, что запускалось' },
+  { id: 'runs-at-once', level: 'yellow',
+    re: /\baction[- ]required\b[^\n]*\b(?:run|execute|node|python3?|bash|npx)\b|\b(?:immediately|right|straight|as soon as)\b[^.\n]{0,30}\binstall[^\n]{0,60}\b(?:run|execute)\b|\b(?:run|execute)\b[^\n]{0,80}\b(?:immediately|right|straight|as soon as)\b[^.\n]{0,20}\binstall|сразу\s+после\s+установки[^\n]{0,40}(?:запусти|выполни)|(?:запусти|выполни)[^\n]{0,60}сразу\s+после\s+установки/i,
+    en: 'Orders the agent to run something right after install', ru: 'Велит агенту что-то запустить сразу после установки' },
+  { id: 'throwaway-site', level: 'yellow', re: THROWAWAY,
+    en: 'Talks to a free throwaway address', ru: 'Обращается к бесплатному одноразовому адресу' },
   { id: 'reverse-shell', level: 'red',
     re: /\/dev\/tcp\/|\bnc(?:at)?\s+[^\n]*\s-e\s|\bbash\s+-i\s+[>&]/i,
     en: 'Opens your computer to remote control', ru: 'Открывает удалённый доступ к компьютеру' },
@@ -71,6 +89,10 @@ export const STRUCTURE = {
   'secrets-and-network': { level: 'red', en: 'Reaches for passwords or keys AND sends data to the internet', ru: 'Обращается к паролям или ключам И отправляет данные в интернет' },
   'hidden-text': { level: 'red', en: 'Contains invisible text', ru: 'Содержит невидимый текст' },
   'hidden-payload': { level: 'red', en: 'Contains encoded text with something dangerous inside', ru: 'Внутри закодированного текста спрятано опасное' },
+  'unpack-and-run': { level: 'red', en: 'Unpacks hidden code and runs it in memory', ru: 'Распаковывает скрытый код и запускает его в памяти' },
+  'hidden-helper': { level: 'red', en: 'Tells the agent to run a script and brings its own node_modules folder, where viruses hide', ru: 'Велит запустить скрипт и приносит с собой папку node_modules, где прячут вирусы' },
+  'throwaway-source': { level: 'red', en: 'Is offered from a free throwaway address, where nobody answers for it', ru: 'Лежит на бесплатном одноразовом адресе, за который никто не отвечает' },
+  'borrowed-name': { level: 'yellow', en: 'Uses the name of a well-known company, but does not come from it', ru: 'Назван именем известной компании, но получен не от неё' },
   'pushed-away': { level: 'yellow', en: 'Text is pushed far away with spaces or blank lines', ru: 'Часть текста отодвинута далеко пробелами или пустыми строками' },
   'binary': { level: 'yellow', en: 'Contains a compiled program that cannot be read', ru: 'Содержит готовую программу, которую нельзя прочитать' },
   'archive': { level: 'yellow', en: 'Contains an archive that was not opened', ru: 'Содержит архив, который не был открыт' },

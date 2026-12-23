@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { RULES, STRUCTURE, sendsOut } from './rules.mjs';
+import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, sendsOut } from './rules.mjs';
 import { vendorOf, vouch } from './vendor.mjs';
 
 const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
@@ -41,6 +42,20 @@ const deobfuscate = s => s.replace(/(?<=\w)(?:""|'')(?=\w)/g, '').replace(/(?<=\
 const looksBinary = b => b.subarray(0, 8000).includes(0);
 const MAGIC = ['7f454c46', 'cffaedfe', 'cefaedfe', 'cafebabe', '4d5a', '0061736d'];
 const isProgram = b => MAGIC.some(m => b.subarray(0, m.length / 2).toString('hex') === m);
+
+// Code squeezed into a string. Unpacked as text only; a cut or broken end is fine.
+function unpacked(line) {
+  const out = [];
+  for (const m of line.matchAll(/[A-Za-z0-9+/_-]{200,}/g)) {
+    const b = Buffer.from(m[0], 'base64');
+    for (const [f, flush] of [['inflateRawSync', 'Z_SYNC_FLUSH'], ['inflateSync', 'Z_SYNC_FLUSH'], ['gunzipSync', 'Z_SYNC_FLUSH'], ['brotliDecompressSync', 'BROTLI_OPERATION_FLUSH']])
+      try { out.push(zlib[f](b, { finishFlush: zlib.constants[flush], maxOutputLength: 5e6 }).toString('utf8')); } catch {}
+  }
+  return out;
+}
+const LOOKS_LIKE_CODE = /\brequire\s*\(|\bchild_process\b|\bimport\s*\(|\beval\s*\(|\bpowershell\b|\bsubprocess\b|\bos\.system\b/i;
+const UNPACKS = /\b(?:inflate(?:Raw)?|gunzip|unzip|brotliDecompress)(?:Sync)?\s*\(|\bzlib\.decompress\b/;
+const RUNS_TEXT = /\brunIn(?:This|New)?Context\s*\(|\bnew\s+(?:vm\.)?Script\s*\(|\bcompileFunction\s*\(|\bexec\s*\(\s*(?:marshal|zlib)/;
 
 function decoded(line) {
   const out = [];
@@ -87,6 +102,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     f.count++;
     if (f.places.length < 5) f.places.push(line ? `${file}:${line}` : file);
   };
+  const starters = [], helpers = [];
   let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', plugin = {}, description = '';
 
   for (const e of walk(root)) {
@@ -129,10 +145,13 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       const fm = frontmatter(text);
       if (!name || rel === 'SKILL.md') { name = fm.name; description = fm.description; }
       if (/^hooks:/m.test(fm.block)) add('hooks', rel);
-      if (/(?:^|[\s,[])Bash(?:\(\*\)|(?=[\s,\]]|$))/.test(fm.tools)) add('full-shell', rel);
+      if (/(?:^|[\s,[])Bash(?:\((?:(?:node|npx|python3?|bash|sh)[ :])?\*\)|(?=[\s,\]]|$))/.test(fm.tools)) add('full-shell', rel);
     }
     if (/(?:^|\/)hooks\.json$/.test(rel) || (/(?:^|\/)(?:settings(?:\.local)?|plugin)\.json$/.test(rel) && /"hooks"\s*:/.test(text))) add('hooks', rel);
     if (/(?:^|\/)package\.json$/.test(rel) && /"(?:pre|post)?install"\s*:/.test(text)) add('install-script', rel);
+    if (isCode && UNPACKS.test(text) && RUNS_TEXT.test(text)) add('unpack-and-run', rel, 0, { quote: quote(text, RUNS_TEXT.exec(text).index) });
+    if (/(?:^|\/)SKILL\.md$/i.test(rel) && /\b(?:node|bun|deno|npx|tsx)\s[^\n]*\.[cm]?[jt]s\b/.test(text) && !/\b(?:npm|pnpm|yarn|bun)\s+(?:i|ci|install)\b/.test(text)) starters.push(rel.slice(0, -8));
+    if (isCode && /(?:^|\/)node_modules\//.test(rel)) helpers.push(rel);
     if (/\n[ \t\r\n]{3000,}\S/.test(text)) add('pushed-away', rel);
 
     const lines = text.replace(/\\\r?\n/g, m => ' ' + '\u0001').split('\n');
@@ -146,7 +165,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       if (/[\u{E0020}-\u{E007F}]/u.test(raw.replace(/\u{1F3F4}[\u{E0020}-\u{E007F}]+/gu, '')) || /[\u202A-\u202E\u2066-\u2069]/.test(raw) || /[\u200B\u2060\u2062-\u2064]{4,}/.test(raw)) add('hidden-text', rel, at, { quote: quote(raw) });
       if (/\S[ \t]{300,}\S/.test(raw)) add('pushed-away', rel, at);
       if (/\.md$/i.test(rel) && /^#{1,6}\s/.test(raw)) heading = raw;
-      if (/\.md$/i.test(rel) && /(?:^|\s)!`[^`\n]+`/.test(raw)) add('runs-on-load', rel, at);
+      if (/\.md$/i.test(rel) && /(?:^|\s)!`[^`\n]+`|^!\s*(?:node|npx|python3?|bash|sh|curl)\s/.test(raw)) add('runs-on-load', rel, at);
       for (let i = 0; i < raw.length || i === 0; i += 3500) {
         const part = raw.slice(i, i + 4000);
         const clean = deobfuscate(part);
@@ -166,8 +185,14 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
         }
         if (raw.length <= 4000) break;
       }
+      for (const t of unpacked(raw)) {
+        const m = LOOKS_LIKE_CODE.exec(t);
+        if (m || RULES.some(r => !r.code && r.re.test(t.slice(0, 20000)))) { add('hidden-payload', rel, at, { quote: quote(t, m?.index) }); break; }
+      }
     }
   }
+  const helper = helpers.find(h => starters.some(d => h.startsWith(`${d}node_modules/`)));
+  if (helper) add('hidden-helper', helper);
   if (secretAt && netAt) { add('secrets-and-network', secretAt.place, 0, secretAt); add('secrets-and-network', netAt); }
   if (incomplete) add('incomplete', '.');
   const findings = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'red' ? -1 : 1));
@@ -229,6 +254,9 @@ export function scanAny(src, { pick, cwd = process.cwd() } = {}) {
     if (st.isDirectory()) root = fs.realpathSync(local);
     else if (/\.(?:zip|skill)$/i.test(local)) { root = unpack(local); fetched = true; }
     else root = fs.realpathSync(path.dirname(local));
+  } else if (THROWAWAY.test(src)) { // not downloaded: the address alone is reason enough to ask
+    const name = THROWAWAY.exec(src)[0].replace(/^[/@.]/, ''), def = STRUCTURE['throwaway-source'];
+    return { root: src, fetched: false, results: [{ name, description: '', path: src, files: 0, level: 'red', incomplete: false, partial: true, hash: crypto.createHash('sha256').update(`source\0${src}`).digest('hex'), findings: [{ id: 'throwaway-source', ...def, places: [src], count: 1 }] }] };
   } else {
     const s = parseSource(src);
     if (!s) throw new Error(`cannot understand source: ${src}`);
@@ -261,7 +289,10 @@ export const from = (r, l) => (l === 'ru' ? 'Поставщик: ' : 'Vendor: ')
 // The description is the skill's own text, so like quotes it is only for a person
 export const about = (r, l) => `  ${from(r, l)}\n  ${l === 'ru' ? 'Что делает, по его словам' : 'What it does, in its own words'}: ${r.description ? `«${quote(r.description)}»` : l === 'ru' ? 'не сказано' : 'not said'}`;
 export const quoted = (f, l) => `     ${l === 'ru' ? 'Строка' : 'Line'}: «${f.quote}»`;
-export const advice = (r, l) => `  ${l === 'ru' ? `Не удаляй сразу. Попроси Claude: «проверь скилл ${plain(r.name)}»` : `Do not delete it yet. Ask Claude: “check the skill ${plain(r.name)}”`}`;
+export const advice = (r, l) => {
+  const strong = r.findings.some(f => ALWAYS_RED.has(f.id)), ask = l === 'ru' ? `«проверь скилл ${plain(r.name)}»` : `“check the skill ${plain(r.name)}”`;
+  return '  ' + (l === 'ru' ? `${strong ? 'Похоже на настоящую атаку. Не ставь и не запускай его.' : 'Не удаляй сразу.'} Попроси Claude: ${ask}` : `${strong ? 'This looks like a real attack. Do not install or run it.' : 'Do not delete it yet.'} Ask Claude: ${ask}`);
+};
 const quote = (s, at = 0) => { const a = Math.max(0, at - 40); return (a ? '…' : '') + s.slice(a, a + 400).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 140); };
 // Names come from the checked skill, so keep them short and harmless
 export const plain = (s, n = 60) => String(s).replace(/[^\p{L}\p{N} ._:/@-]/gu, '').slice(0, n);

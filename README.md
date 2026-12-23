@@ -25,6 +25,8 @@ Install anyway?
 
 **Red means "stop and look", not "delete".** Good skills turn red too. You see the exact line, and Claude can read it and tell you whether it is a real problem. The line is shown only to you: text from an unchecked skill is not passed to the agent.
 
+**Built against a real attack.** In December 2026 about 10,000 fake skills reached the top of the skills.sh catalogue and installed a password stealer on Windows ([research by JFrog](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). Some had a "Safe" mark from all three scanners of the catalogue. This plugin looks for their tricks: code packed into a string, a virus inside a bundled `node_modules`, a file that rewrites itself, an order to run a script right after install, a free throwaway address, a famous name on a stranger's skill. A catalogue rank, install count or badge is not proof of safety: look for a link from the author.
+
 **The vendor matters, but is not a free pass.** Security tools often quote attacks, so even plugins from Anthropic can look red. If the files come from a GitHub organisation with a verified domain (Anthropic, AWS, Google, Microsoft and a few more, listed in `vendor.mjs`), red becomes yellow with a note, and you are not stopped. Three limits:
 
 - It never becomes green, and clear signs of an attack stay red: known companies get hacked too.
@@ -70,11 +72,11 @@ Everything runs on your computer. Nothing is sent anywhere; `git` only downloads
 
 ## Tests
 
-`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 114 skills and plugins found on one real computer: 74 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations.
+`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 113 skills and plugins found on one real computer: 73 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations, including both waves of the December 2026 attack, rebuilt from its public description.
 
 ## По-русски
 
-Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
+Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Знает приёмы декабрьской атаки 2026 года, когда около 10 000 поддельных скиллов попали в топ каталога skills.sh. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
 
 ## License
 

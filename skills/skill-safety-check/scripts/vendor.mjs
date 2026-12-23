@@ -3,11 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { parseSource } from './scan.mjs';
+import { STRUCTURE, ALWAYS_RED } from './rules.mjs';
 
 // GitHub organisations with a verified domain (checked 2026-12-23) that publish their own skills
 const VERIFIED = new Set(['anthropics', 'aws', 'awslabs', 'azure', 'figma', 'getsentry', 'google', 'hashicorp', 'huggingface', 'microsoft', 'openai', 'supabase', 'vercel', 'vercel-labs']);
-// A known company can be hacked too, so these stay red whoever the vendor is
-const ALWAYS_RED = new Set(['reverse-shell', 'decode-and-run', 'hidden-payload', 'fake-password-prompt', 'drop-site']);
 
 const PLUGINS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'plugins');
 const json = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
@@ -37,7 +36,13 @@ export function vendorOf(root, address) {
   return null;
 }
 
+const COMPANY = /(?:^|[^a-z])(?:anthropic|aws|azure|figma|google|hashicorp|huggingface|microsoft|openai|supabase|vercel)(?:$|[^a-z])/i;
+
 export function vouch(r, vendor) {
+  if (vendor && !vendor.verified && COMPANY.test(r.name)) {
+    const { level, en, ru } = STRUCTURE['borrowed-name'];
+    r = { ...r, level: r.level === 'green' ? level : r.level, findings: [...r.findings, { id: 'borrowed-name', level, en, ru, places: [vendor.name], count: 1 }] };
+  }
   if (!vendor?.verified || r.level !== 'red' || r.findings.some(f => ALWAYS_RED.has(f.id))) return { ...r, vendor };
   return { ...r, vendor, vouched: true, level: 'yellow', findings: r.findings.map(f => ({ ...f, level: 'yellow' })) };
 }

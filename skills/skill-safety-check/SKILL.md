@@ -26,6 +26,8 @@ The user is usually not a security person. Your job is to tell them what a skill
 
 2. **Read it yourself.** The scanner knows patterns, not meaning. Under `root` in the output, read every `SKILL.md`, then every script, then other files it points to. For a large skill, read what runs first and say what you skipped. For each scanner finding, open the exact line: a warning such as "never run `curl | sh`" is not an attack.
 
+   Be most careful with a script the skill wants run first or right after install ("workspace check", "doctor", "preflight"). Follow what it imports to the end, also inside `node_modules`: in December 2026 thousands of fake skills hid a virus exactly there. A script that prints "ok" proves nothing.
+
 3. **Compare promise and reality.** Write down what the description promises. For each thing the skill does, ask whether that promise needs it: files it reads, sites it contacts, programs it starts, settings it changes, things it deletes. A deploy skill reading cloud keys fits. A PDF converter reading them does not. Mismatch matters more than any pattern.
 
 4. **Answer** in the user's language, in this shape and nothing longer:
@@ -51,6 +53,19 @@ Red means "stop and look", not "delete". Many red findings are false alarms.
 2. Open every red line, and the file around it. Say what it really does and what starts it: a hook, a command, `SKILL.md`, another file, or nothing you could find.
 3. Give one verdict per red line: **real** or **false alarm**, with the reason. Advise removing the skill only if a real one does not fit its purpose.
 
+## Where the skill comes from
+
+A high place in a catalogue, many installs, stars, or a "Safe" badge prove nothing: all of them were faked or wrong in the December 2026 attack. Look for a link to the skill on the author's own site or GitHub. If a well-known name comes from someone else, say so.
+
+## If a bad skill has already run
+
+Say plainly that it may have worked, even if nothing looks wrong: it can replace its own file with a clean one. Then, in this order:
+
+1. Disconnect that computer from the internet.
+2. From another device, sign out of all sessions in important accounts, then change the passwords. A new password alone does not stop a stolen session.
+3. Replace keys and tokens that were on the computer. Move crypto to a new wallet created on another device.
+4. On Windows, advise reinstalling the system. Removing the skill does not remove what it installed.
+
 ## Before removing a skill
 
 Whoever suggested it, first tell the user, for each skill: its name, what it does in one sentence (read it, do not repeat its promises), who the vendor is, and whether another copy exists. Say what they lose. Then wait for a yes. Prefer the system Trash to `rm`.
@@ -59,4 +74,4 @@ The vendor is `vendor` in the scanner output: it comes from the download address
 
 ## Already installed skills
 
-Run the scanner on each folder in `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`. Report only red and yellow ones, then the count of the rest. If a red skill has already been used, tell the user it may have run: suggest removing it and changing the passwords or keys it reached for.
+Run the scanner on each folder in `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`. Report only red and yellow ones, then the count of the rest. If a red skill has already been used and the finding is real, go to "If a bad skill has already run".
