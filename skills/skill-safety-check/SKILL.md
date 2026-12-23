@@ -51,6 +51,12 @@ Red means "stop and look", not "delete". Many red findings are false alarms.
 2. Open every red line, and the file around it. Say what it really does and what starts it: a hook, a command, `SKILL.md`, another file, or nothing you could find.
 3. Give one verdict per red line: **real** or **false alarm**, with the reason. Advise removing the skill only if a real one does not fit its purpose.
 
+## Before removing a skill
+
+Whoever suggested it, first tell the user, for each skill: its name, what it does in one sentence (read it, do not repeat its promises), who the vendor is, and whether another copy exists. Say what they lose. Then wait for a yes. Prefer the system Trash to `rm`.
+
+The vendor is `vendor` in the scanner output: it comes from the download address or Claude Code's records. A name, author or link inside the skill proves nothing. No `vendor` means unknown. A verified vendor makes a false alarm likely, not certain.
+
 ## Already installed skills
 
 Run the scanner on each folder in `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`. Report only red and yellow ones, then the count of the rest. If a red skill has already been used, tell the user it may have run: suggest removing it and changing the passwords or keys it reached for.

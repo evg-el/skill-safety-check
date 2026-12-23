@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { RULES, STRUCTURE, sendsOut } from './rules.mjs';
+import { vendorOf, vouch } from './vendor.mjs';
 
 const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
 const CODE = /\.(?:m?[jt]sx?|cjs|py|rb|pl|php|sh|bash|zsh|ps1|lua|command)$/i;
@@ -86,7 +87,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     f.count++;
     if (f.places.length < 5) f.places.push(line ? `${file}:${line}` : file);
   };
-  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', pluginName = '', description = '';
+  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', plugin = {}, description = '';
 
   for (const e of walk(root)) {
     const rel = path.relative(root, e.file).split(path.sep).join('/');
@@ -122,7 +123,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     if (looksBinary(buf)) { if (!MEDIA.test(rel)) add('binary', rel); continue; }
 
     const text = buf.toString('utf8');
-    if (rel === '.claude-plugin/plugin.json') try { pluginName = String(JSON.parse(text).name || ''); } catch {}
+    if (rel === '.claude-plugin/plugin.json') try { plugin = JSON.parse(text) || {}; } catch {}
     const isCode = CODE.test(rel) || /^#!/.test(text);
     if (/(?:^|\/)SKILL\.md$/i.test(rel)) {
       const fm = frontmatter(text);
@@ -171,7 +172,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
   if (incomplete) add('incomplete', '.');
   const findings = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'red' ? -1 : 1));
   const level = findings.some(f => f.level === 'red') ? 'red' : findings.length ? 'yellow' : 'green';
-  return { name: pluginName || name || path.basename(root), description, path: root, files, level, incomplete, partial, hash: hash.digest('hex'), findings };
+  return { name: String(plugin.name || name || path.basename(root)), description: String(plugin.description || description), path: root, files, level, incomplete, partial, hash: hash.digest('hex'), findings };
 }
 
 // ---------- getting a skill into quarantine ----------
@@ -222,7 +223,7 @@ export function skillFolders(root, pick) {
 // Accepts a folder, a .zip/.skill file, a GitHub link or owner/repo
 export function scanAny(src, { pick, cwd = process.cwd() } = {}) {
   const local = path.resolve(cwd, src.replace(/^~(?=$|\/)/, os.homedir()));
-  let root, sub = '', fetched = false;
+  let root, sub = '', fetched = false, address;
   if (fs.existsSync(local)) {
     const st = fs.statSync(local);
     if (st.isDirectory()) root = fs.realpathSync(local);
@@ -231,14 +232,14 @@ export function scanAny(src, { pick, cwd = process.cwd() } = {}) {
   } else {
     const s = parseSource(src);
     if (!s) throw new Error(`cannot understand source: ${src}`);
-    root = download(s); fetched = true; sub = s.sub || ''; pick = pick || s.pick;
+    root = download(s); fetched = true; address = s.url; sub = s.sub || ''; pick = pick || s.pick;
   }
   if (sub) {
     const p = path.resolve(root, sub);
     if (p.startsWith(root + path.sep) && fs.existsSync(p)) root = p; else pick = pick || path.basename(sub);
   }
   const deadline = Date.now() + LIMITS.ms;
-  return { root, fetched, results: skillFolders(root, pick).map(d => scanFolder(d, { deadline })) };
+  return { root, fetched, results: skillFolders(root, pick).map(d => vouch(scanFolder(d, { deadline }), vendorOf(d, address))) };
 }
 
 export const ICON = { red: '🔴', yellow: '🟡', green: '🟢' };
@@ -246,7 +247,9 @@ export const ICON = { red: '🔴', yellow: '🟡', green: '🟢' };
 export function render(r, l = lang(), quotes = false) {
   const ru = l === 'ru';
   const head = { red: ru ? 'остановись и посмотри: опасно или ложная тревога' : 'stop and look: dangerous or a false alarm', yellow: ru ? 'есть на что посмотреть' : 'worth a look', green: ru ? 'ничего подозрительного не нашёл' : 'nothing suspicious found' }[r.level];
-  const out = [`${ICON[r.level]} ${plain(r.name)}: ${head}`];
+  const vouched = ru ? `поставщик проверен (${plain(r.vendor?.name)}), скорее всего ложная тревога` : `verified vendor (${plain(r.vendor?.name)}), most likely a false alarm`;
+  const out = [`${ICON[r.level]} ${plain(r.name)}: ${r.vouched ? vouched : head}`];
+  if (quotes && r.level === 'red') out.push(about(r, l));
   for (const f of r.findings) {
     out.push(`  ${ICON[f.level]} ${f[l]} (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})`);
     if (quotes && f.level === 'red' && f.quote) out.push(quoted(f, l));
@@ -254,6 +257,9 @@ export function render(r, l = lang(), quotes = false) {
   if (quotes && r.level === 'red') out.push(advice(r, l));
   return out.join('\n');
 }
+export const from = (r, l) => (l === 'ru' ? 'Поставщик: ' : 'Vendor: ') + (r.vendor ? `${plain(r.vendor.name)} (${r.vendor.verified ? (l === 'ru' ? 'проверен' : 'verified') : (l === 'ru' ? 'не проверен' : 'not verified')})` : l === 'ru' ? 'неизвестен' : 'unknown');
+// The description is the skill's own text, so like quotes it is only for a person
+export const about = (r, l) => `  ${from(r, l)}\n  ${l === 'ru' ? 'Что делает, по его словам' : 'What it does, in its own words'}: ${r.description ? `«${quote(r.description)}»` : l === 'ru' ? 'не сказано' : 'not said'}`;
 export const quoted = (f, l) => `     ${l === 'ru' ? 'Строка' : 'Line'}: «${f.quote}»`;
 export const advice = (r, l) => `  ${l === 'ru' ? `Не удаляй сразу. Попроси Claude: «проверь скилл ${plain(r.name)}»` : `Do not delete it yet. Ask Claude: “check the skill ${plain(r.name)}”`}`;
 const quote = (s, at = 0) => { const a = Math.max(0, at - 40); return (a ? '…' : '') + s.slice(a, a + 400).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 140); };

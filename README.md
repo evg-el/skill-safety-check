@@ -20,9 +20,16 @@ Install anyway?
 | Claude is about to install a skill or plugin with a command | The source is copied to a temporary folder, read, and removed. Red: you are asked first |
 | Claude is about to use a skill | Red: you are asked first. Your yes is remembered for that exact version |
 | You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
+| Claude is about to remove a skill or plugin with a command | You see what it does, who made it and its colour, then decide |
 | A session starts | New and changed skills are checked and reported |
 
 **Red means "stop and look", not "delete".** Good skills turn red too. You see the exact line, and Claude can read it and tell you whether it is a real problem. The line is shown only to you: text from an unchecked skill is not passed to the agent.
+
+**The vendor matters, but is not a free pass.** Security tools often quote attacks, so even plugins from Anthropic can look red. If the files come from a GitHub organisation with a verified domain (Anthropic, AWS, Google, Microsoft and a few more, listed in `vendor.mjs`), red becomes yellow with a note, and you are not stopped. Three limits:
+
+- It never becomes green, and clear signs of an attack stay red: known companies get hacked too.
+- The vendor is taken from the download address and Claude Code's records, not from the skill, which can claim any name.
+- Being in the official Anthropic catalogue is not enough: most plugins there come from other people's repositories.
 
 Any change to a skill, even one character, means a new check. If a check cannot be completed, it says so instead of staying silent.
 
@@ -54,6 +61,7 @@ node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 - It recognises common install commands, not every possible one. Missed skills are still checked before first use.
 - A very large skill is not read completely. You are told so and asked, and if there was no time to look at every file, your yes is not remembered.
 - It marks itself red. Its rules and tests contain the very phrases it looks for, and it makes no exception for its own name, because a bad skill could borrow it.
+- It cannot show anything when you remove a plugin yourself through the `/plugin` menu or delete a folder in Finder.
 - It checks skills and plugins, not MCP servers or programs that a skill downloads later.
 
 ## Privacy
@@ -62,11 +70,11 @@ Everything runs on your computer. Nothing is sent anywhere; `git` only downloads
 
 ## Tests
 
-`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 114 skills and plugins found on one real computer: 74 green, 31 yellow, 9 red. Widely used plugins are among the red ones, so read the line before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations.
+`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 114 skills and plugins found on one real computer: 74 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations.
 
 ## По-русски
 
-Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
+Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
 
 ## License
 
