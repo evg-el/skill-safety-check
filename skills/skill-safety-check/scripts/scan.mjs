@@ -39,7 +39,12 @@ function* walk(root) {
 }
 
 // Claude Code writes these into plugin folders every session. Skipped only when there is nothing else inside, so a virus cannot hide here
-const isMark = (rel, buf) => (/^\.in_use\/\d+$/.test(rel) && /^\{"pid":\d+(?:,"procStart":"[\p{L}\p{N}:., +-]{0,60}")?\}\s*$/u.test(buf)) || (rel === '.orphaned_at' && /^\d{1,20}\s*$/.test(buf));
+function isMark(rel, file) {
+  if (!/^\.in_use\/\d+$|^\.orphaned_at$/.test(rel)) return false;
+  let text = '';
+  try { if (fs.statSync(file).size < 300) text = fs.readFileSync(file, 'utf8'); } catch {}
+  return rel === '.orphaned_at' ? /^\d{1,20}\s*$/.test(text) : /^\{"pid":\d+(?:,"procStart":"[\p{L}\p{N}:., +-]{0,60}")?\}\s*$/u.test(text);
+}
 
 const deobfuscate = s => s.replace(/(?<=\w)(?:""|'')(?=\w)/g, '').replace(/(?<=\w)["']\s*\+\s*["'](?=\w)/g, '').replace(/\\(?=[a-zA-Z])/g, '').replace(/\$\{?IFS\}?/g, ' ');
 const looksBinary = b => b.subarray(0, 8000).includes(0);
@@ -120,6 +125,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       continue;
     }
     if (Date.now() > deadline) { incomplete = partial = true; break; }
+    if (isMark(rel, e.file)) continue;
     const over = ++files > LIMITS.files || bytes > LIMITS.bytes;
     if (over) incomplete = true;
     let buf;
@@ -133,7 +139,6 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       }
       buf = fs.readFileSync(e.file);
     } catch { hash.update(`unreadable\0${rel}\0`); incomplete = true; continue; }
-    if (isMark(rel, buf)) { files--; continue; }
     bytes += buf.length;
     hash.update(`file\0${rel}\0${buf.length}\0`); hash.update(buf);
 

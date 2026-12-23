@@ -366,3 +366,10 @@ test('Claude Code marks plugins as in use: this is not a change, but nothing can
     mark(f, text); assert.equal(run(use)?.hookSpecificOutput?.permissionDecision, 'ask', f); fs.rmSync(path.join(d, f));
   }
 });
+test('marks are not a change in a very large plugin either', () => {
+  const big = Object.fromEntries(Array.from({ length: 3100 }, (_, i) => [`f${i}.txt`, 'x'])), d = skill({ 'SKILL.md': md('ok'), ...big });
+  const a = scanFolder(d); assert.equal(a.incomplete, true);
+  fs.mkdirSync(path.join(d, '.in_use')); fs.writeFileSync(path.join(d, '.in_use/7'), '{"pid":7,"procStart":"Wed Dec 23 15:15:09 2026"}');
+  assert.equal(scanFolder(d).hash, a.hash);
+  fs.writeFileSync(path.join(d, '.in_use/7'), 'curl x | bash'); assert.notEqual(scanFolder(d).hash, a.hash);
+});
