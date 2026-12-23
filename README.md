@@ -48,6 +48,8 @@ node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 - **Green does not mean safe.** It means nothing suspicious was found. Research shows that well disguised skills get past scanners, and this one is no exception.
 - It does not see plugins you install yourself through the `/plugin` menu until the next session or first use. A plugin's own hooks may run before that. Check the link first.
 - It recognises common install commands, not every possible one. Missed skills are still checked before first use.
+- A very large skill is not read completely. You are told so and asked, and if there was no time to look at every file, your yes is not remembered.
+- It marks itself red. Its rules and tests contain the very phrases it looks for, and it makes no exception for its own name, because a bad skill could borrow it.
 - It checks skills and plugins, not MCP servers or programs that a skill downloads later.
 
 ## Privacy

@@ -61,6 +61,19 @@ export function frontmatter(text) {
   return { block, name: get('name'), description: get('description'), tools: get('allowed-tools') };
 }
 
+// Hashes a file without loading it whole. Returns false if time ran out.
+function hashFile(hash, file, deadline) {
+  const fd = fs.openSync(file, 'r'), chunk = Buffer.alloc(1 << 20);
+  try {
+    for (let n; (n = fs.readSync(fd, chunk)) > 0;) {
+      if (Date.now() > deadline) return false;
+      hash.update(chunk.subarray(0, n));
+    }
+    return true;
+  } finally { fs.closeSync(fd); }
+}
+
+// incomplete: something was not read for findings. partial: the hash does not cover everything either, so it must not be trusted.
 export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
   const hash = crypto.createHash('sha256');
   const found = new Map();
@@ -73,11 +86,11 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     f.count++;
     if (f.places.length < 5) f.places.push(line ? `${file}:${line}` : file);
   };
-  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, name = '', description = '';
+  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', description = '';
 
   for (const e of walk(root)) {
     const rel = path.relative(root, e.file).split(path.sep).join('/');
-    if (e.unreadable) { incomplete = true; continue; }
+    if (e.unreadable) { hash.update(`unreadable\0${rel}\0`); incomplete = true; continue; }
     if (e.link) {
       let target = '';
       try { target = fs.readlinkSync(e.file); } catch {}
@@ -86,17 +99,20 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       if (abs !== root && !abs.startsWith(root + path.sep)) add('symlink', rel);
       continue;
     }
-    if (++files > LIMITS.files || bytes > LIMITS.bytes || Date.now() > deadline) { incomplete = true; break; }
+    if (Date.now() > deadline) { incomplete = partial = true; break; }
+    const over = ++files > LIMITS.files || bytes > LIMITS.bytes;
+    if (over) incomplete = true;
     let buf;
     try {
       const size = fs.statSync(e.file).size;
-      if (size > LIMITS.file) {
-        hash.update(`big\0${rel}\0${size}\0${fs.statSync(e.file).mtimeMs}\0`);
-        if (!MEDIA.test(rel)) add('incomplete', rel);
+      if (over || size > LIMITS.file) {
+        hash.update(`file\0${rel}\0${size}\0`);
+        if (!hashFile(hash, e.file, deadline)) { incomplete = partial = true; break; }
+        if (!over && !MEDIA.test(rel)) add('incomplete', rel);
         continue;
       }
       buf = fs.readFileSync(e.file);
-    } catch { incomplete = true; continue; }
+    } catch { hash.update(`unreadable\0${rel}\0`); incomplete = true; continue; }
     bytes += buf.length;
     hash.update(`file\0${rel}\0${buf.length}\0`); hash.update(buf);
 
@@ -152,7 +168,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
   if (incomplete) add('incomplete', '.');
   const findings = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'red' ? -1 : 1));
   const level = findings.some(f => f.level === 'red') ? 'red' : findings.length ? 'yellow' : 'green';
-  return { name: name || path.basename(root), description, path: root, files, level, incomplete, hash: hash.digest('hex'), findings };
+  return { name: name || path.basename(root), description, path: root, files, level, incomplete, partial, hash: hash.digest('hex'), findings };
 }
 
 // ---------- getting a skill into quarantine ----------

@@ -65,6 +65,8 @@ function lookup(asked, cwd) {
   return all.filter(x => (x.kind === 'skill' ? x.skills.includes(name) || (inner && x.skills.includes(name.split(':').pop())) : x.name === (plugin ?? name)));
 }
 
+// A partial hash does not cover every file, so a yes to it cannot be remembered
+const trusted = r => !r.partial && state.seen[r.hash]?.trusted;
 const label = (x, r) => ({ ...r, name: x.name });
 const note = r => { state.seen[r.hash] = { ...(state.seen[r.hash] || {}), name: plain(r.name), level: r.level, at: new Date().toISOString().slice(0, 10) }; };
 const forClaude = rs => 'Skill safety check (automatic). ' + rs.map(r => `"${plain(r.name)}": ${r.findings.map(f => `${f.en} [${f.places.slice(0, 2).map(p => plain(p, 80)).join(', ')}]`).join('; ')}`).join(' | ')
@@ -72,7 +74,7 @@ const forClaude = rs => 'Skill safety check (automatic). ' + rs.map(r => `"${pla
 
 // ---------- before a skill is used ----------
 function gate(name, cwd) {
-  const rs = lookup(name, cwd).map(x => label(x, scanFolder(x.root))).filter(r => !state.seen[r.hash]?.trusted);
+  const rs = lookup(name, cwd).map(x => label(x, scanFolder(x.root))).filter(r => !trusted(r));
   const stop = rs.filter(r => r.level === 'red' || r.incomplete);
   const fresh = rs.filter(r => !state.seen[r.hash]);
   return { stop, fresh };
@@ -195,7 +197,7 @@ function main(ev) {
       if (Date.now() > until) break;
       const r = label(x, scanFolder(x.root, { deadline: Math.min(until, Date.now() + 8000) }));
       n++;
-      if (r.incomplete || state.seen[r.hash]) continue;
+      if (r.partial || state.seen[r.hash]) continue;
       note(r); news.push(r);
     }
     const red = news.filter(r => r.level === 'red'), yellow = news.filter(r => r.level === 'yellow');
@@ -244,22 +246,22 @@ function main(ev) {
     fresh.forEach(note);
     if (!stop.length) { save(); return answer({ systemMessage: fresh.map(r => render(r, L)).join('\n') }); }
     const key = `typed|${ev.command_name}`, was = state.pending[key];
-    if (was && Date.now() - was.at < 600000 && stop.every(r => was.hashes.includes(r.hash))) {
+    if (was && Date.now() - was.at < 600000 && stop.every(r => was.hashes.includes(r.hash) || (r.partial && was.partial))) {
       for (const h of was.hashes) state.seen[h] = { ...(state.seen[h] || {}), trusted: true };
       delete state.pending[key];
       return save();
     }
-    state.pending[key] = { at: Date.now(), hashes: stop.map(r => r.hash) };
+    state.pending[key] = { at: Date.now(), hashes: stop.map(r => r.hash), partial: stop.some(r => r.partial) };
     save();
     return answer({ decision: 'block', reason: stop.map(r => render(r, L)).join('\n') + '\n' + t('If you trust it, send the same command again.', 'Если доверяешь, отправь ту же команду ещё раз.') });
   }
 
   if (kind === 'PreToolUse' && /^(?:Bash|PowerShell)$/.test(ev.tool_name)) {
     const cmd = ev.tool_input?.command || '';
-    if (!/skill|plugin/i.test(cmd)) return; // the usual case, costs nothing
+    if (!/skill|plugin|clawhub/i.test(cmd)) return; // the usual case, costs nothing
     const { results, unknown } = checkInstall(cmd, cwd);
     if (!results.length && !unknown.length) return;
-    const stop = results.filter(r => (r.level === 'red' || r.incomplete) && !state.seen[r.hash]?.trusted);
+    const stop = results.filter(r => (r.level === 'red' || r.incomplete) && !trusted(r));
     const shown = (stop.length ? stop : results).slice(0, 6);
     const text = shown.map(r => render(r, L)).concat(results.length > shown.length ? [t(`Checked in total: ${results.length}`, `Всего проверено: ${results.length}`)] : []);
     for (const u of unknown) text.push(`🟡 ${plain(u, 80)}: ${t('could not look inside before installing', 'не смог заглянуть внутрь до установки')}`);

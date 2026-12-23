@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scanFolder, parseSource } from '../skills/skill-safety-check/scripts/scan.mjs';
 import { installs } from '../skills/skill-safety-check/scripts/hook.mjs';
 
-const HOOK = new URL('../skills/skill-safety-check/scripts/hook.mjs', import.meta.url).pathname;
+const HOOK = fileURLToPath(new URL('../skills/skill-safety-check/scripts/hook.mjs', import.meta.url));
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ssc-test-')));
 function skill(files, dir = path.join(tmp(), 'demo')) {
   for (const [f, body] of Object.entries(files)) {
@@ -47,6 +48,20 @@ test('green: ordinary skill and ordinary sentences', () => {
   assert.deepEqual(ids(r), []);
 });
 test('time limit is reported, not hidden', () => assert.ok(scanFolder(skill({ 'SKILL.md': md('ok') }), { deadline: 0 }).incomplete));
+test('a change past the size limits still changes the hash', () => {
+  const many = skill({ 'SKILL.md': md('ok'), ...Object.fromEntries(Array.from({ length: 3100 }, (_, i) => [`f${String(i).padStart(4, '0')}.txt`, 'a'])) });
+  const a = scanFolder(many); fs.writeFileSync(path.join(many, 'f3099.txt'), 'b');
+  assert.ok(a.incomplete); assert.notEqual(scanFolder(many).hash, a.hash);
+
+  const big = skill({ 'SKILL.md': md('ok'), 'big.txt': 'a'.repeat(6e6) }), file = path.join(big, 'big.txt'), time = new Date(1e12);
+  fs.utimesSync(file, time, time); const b = scanFolder(big);
+  fs.writeFileSync(file, 'b'.repeat(6e6)); fs.utimesSync(file, time, time);
+  assert.notEqual(scanFolder(big).hash, b.hash);
+});
+test('running out of time marks the hash as partial', () => {
+  const d = skill({ 'SKILL.md': md('ok') });
+  assert.equal(scanFolder(d, { deadline: 0 }).partial, true); assert.equal(scanFolder(d).partial, false);
+});
 test('huge one-line file is fast', () => {
   const t0 = Date.now(); scanFolder(skill({ 'SKILL.md': md('ok'), 'a.js': 'curl base64 .ssh '.repeat(120000) })); assert.ok(Date.now() - t0 < 15000, `${Date.now() - t0}ms`);
 });
@@ -108,10 +123,16 @@ test('hook: session start reports once', () => {
   const ev = { hook_event_name: 'SessionStart', source: 'startup' };
   assert.match(run(ev).systemMessage, /🔴 1/); assert.equal(run(ev), null);
 });
+test('hook: session start counts a skill too large to read completely', () => {
+  const { home, run } = env();
+  skill({ 'SKILL.md': md('ok'), ...Object.fromEntries(Array.from({ length: 3100 }, (_, i) => [`f${i}.txt`, 'a'])) }, path.join(home, '.claude/skills/demo'));
+  assert.match(run({ hook_event_name: 'SessionStart', source: 'startup' }).systemMessage, /🟡 1/);
+});
 test('hook: install of a local red folder asks, ordinary command is silent', () => {
   const { home, run } = env(); const src = skill(RED['wipe-files']);
   const b = command => run({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
   assert.equal(b(`cp -r ${src} ~/.claude/skills/`).hookSpecificOutput.permissionDecision, 'ask');
+  assert.equal(b('npx clawhub install pdf').hookSpecificOutput.permissionDecision, 'ask');
   assert.equal(b('ls -la'), null); assert.equal(b(`ls ${home}/.claude/skills`), null);
 });
 test('text from the skill does not leak into the answer', () => {
