@@ -38,6 +38,9 @@ function* walk(root) {
   }
 }
 
+// Claude Code writes these into plugin folders every session. Skipped only when there is nothing else inside, so a virus cannot hide here
+const isMark = (rel, buf) => (/^\.in_use\/\d+$/.test(rel) && /^\{"pid":\d+(?:,"procStart":"[\p{L}\p{N}:., +-]{0,60}")?\}\s*$/u.test(buf)) || (rel === '.orphaned_at' && /^\d{1,20}\s*$/.test(buf));
+
 const deobfuscate = s => s.replace(/(?<=\w)(?:""|'')(?=\w)/g, '').replace(/(?<=\w)["']\s*\+\s*["'](?=\w)/g, '').replace(/\\(?=[a-zA-Z])/g, '').replace(/\$\{?IFS\}?/g, ' ');
 const looksBinary = b => b.subarray(0, 8000).includes(0);
 const MAGIC = ['7f454c46', 'cffaedfe', 'cefaedfe', 'cafebabe', '4d5a', '0061736d'];
@@ -130,6 +133,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       }
       buf = fs.readFileSync(e.file);
     } catch { hash.update(`unreadable\0${rel}\0`); incomplete = true; continue; }
+    if (isMark(rel, buf)) { files--; continue; }
     bytes += buf.length;
     hash.update(`file\0${rel}\0${buf.length}\0`); hash.update(buf);
 
