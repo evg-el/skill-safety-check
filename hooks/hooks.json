@@ -1,0 +1,21 @@
+{
+  "description": "Automatic safety check for agent skills",
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume|clear", "hooks": [
+        { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs"], "timeout": 60 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Skill|Bash|PowerShell", "hooks": [
+        { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs"], "timeout": 120 } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Skill", "hooks": [
+        { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs"], "timeout": 30 } ] }
+    ],
+    "UserPromptExpansion": [
+      { "hooks": [
+        { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs"], "timeout": 60 } ] }
+    ]
+  }
+}

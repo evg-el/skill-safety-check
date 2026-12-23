@@ -1,0 +1,12 @@
+{
+  "name": "evg-el-tools",
+  "description": "Security helpers for people who are not security experts",
+  "owner": { "name": "evg-el" },
+  "plugins": [
+    {
+      "name": "skill-safety-check",
+      "source": "./",
+      "description": "Checks agent skills automatically before install and before first use"
+    }
+  ]
+}

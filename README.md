@@ -1,0 +1,67 @@
+# skill-safety-check
+
+Checks agent skills **automatically**, before they can harm your computer, and explains in plain words what a skill would really do. Made for people who are not security experts. English and Russian. [Коротко по-русски](#по-русски)
+
+A skill is a folder of instructions and scripts that your AI agent follows with your permissions. A bad one can read your keys, send them away, and tell the agent not to mention it.
+
+```
+🔴 pdf-converter: do not install until you understand why
+  🔴 Reaches for passwords or keys AND sends data to the internet (scripts/run.py:12)
+  🟡 Contains a compiled program that cannot be read (bin/helper)
+Install anyway?
+```
+
+## When it runs by itself (Claude Code)
+
+| Moment | What happens |
+|---|---|
+| Claude is about to install a skill or plugin with a command | The source is copied to a temporary folder, read, and removed. Red: you are asked first |
+| Claude is about to use a skill | Red: you are asked first. Your yes is remembered for that exact version |
+| You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
+| A session starts | New and changed skills are checked and reported |
+
+Any change to a skill, even one character, means a new check. If a check cannot be completed, it says so instead of staying silent.
+
+## Install
+
+Needs [Node.js](https://nodejs.org) 18+ and `git`. No other dependencies.
+
+Needs a recent Claude Code: tested on 2.1.355. On 2.1.112 the plugin installs but does not load, so run `claude update` first and check that `claude plugin list` shows it as enabled.
+
+```bash
+claude plugin marketplace add evg-el/skill-safety-check
+claude plugin install skill-safety-check@evg-el-tools
+```
+
+Restart Claude Code. The first session shows how many skills were checked. To set the language, add `"env": { "SKILL_CHECK_LANG": "ru" }` (or `"en"`) to `~/.claude/settings.json`.
+
+**Other agents (Codex, Cursor and others):** `npx skills add evg-el/skill-safety-check`. There it works when you ask "check this skill" or when the agent decides to use it, not automatically.
+
+**Without an agent:**
+
+```bash
+node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
+```
+
+## What it cannot do
+
+- **Green does not mean safe.** It means nothing suspicious was found. Research shows that well disguised skills get past scanners, and this one is no exception.
+- It does not see plugins you install yourself through the `/plugin` menu until the next session or first use. A plugin's own hooks may run before that. Check the link first.
+- It recognises common install commands, not every possible one. Missed skills are still checked before first use.
+- It checks skills and plugins, not MCP servers or programs that a skill downloads later.
+
+## Privacy
+
+Everything runs on your computer. Nothing is sent anywhere; `git` only downloads the skill you are checking. Nothing from a checked skill is ever run.
+
+## Tests
+
+`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. It has **not** been measured on real malicious skills; the tests use harmless imitations.
+
+## По-русски
+
+Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
+
+## License
+
+MIT

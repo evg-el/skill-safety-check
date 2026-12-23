@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+// Reads a skill and reports what it can do. Never runs anything from it.
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { RULES, STRUCTURE, NETWORK, KNOWN_INSTALLERS } from './rules.mjs';
+
+const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
+const CODE = /\.(?:m?[jt]sx?|cjs|py|rb|pl|php|sh|bash|zsh|ps1|lua|command)$/i;
+const MEDIA = /\.(?:png|jpe?g|gif|webp|ico|bmp|tiff?|pdf|ttf|otf|woff2?|eot|mp[34]|wav|ogg|mov|docx|xlsx|pptx|xsd)$/i;
+const ARCHIVE = /\.(?:zip|tar|t?gz|bz2|xz|7z|rar|skill|dmg|pkg|jar|whl)$/i;
+const PROGRAM = /\.(?:pyc|pyo|so|dylib|dll|exe|node|wasm|class|o|a|bin|app)$/i;
+
+export const lang = () => {
+  const v = process.env.SKILL_CHECK_LANG || process.env.LC_ALL || process.env.LANG || '';
+  const loc = /^(?:C|POSIX|en_US\.UTF-8|)(?:\.|$)/.test(v) && !process.env.SKILL_CHECK_LANG
+    ? v.startsWith('en') ? v : Intl.DateTimeFormat().resolvedOptions().locale : v;
+  return /^ru/i.test(loc) ? 'ru' : 'en';
+};
+
+function* walk(root) {
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let list;
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { yield { unreadable: true, file: dir }; continue; }
+    for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const file = path.join(dir, e.name);
+      if (e.isSymbolicLink()) yield { link: true, file };
+      else if (e.isDirectory()) { if (!(dir === root && e.name === '.git')) stack.push(file); }
+      else if (e.isFile()) yield { file };
+    }
+  }
+}
+
+const deobfuscate = s => s.replace(/(?<=\w)(?:""|'')(?=\w)/g, '').replace(/(?<=\w)["']\s*\+\s*["'](?=\w)/g, '').replace(/\\(?=[a-zA-Z])/g, '').replace(/\$\{?IFS\}?/g, ' ');
+const looksBinary = b => b.subarray(0, 8000).includes(0);
+const MAGIC = ['7f454c46', 'cffaedfe', 'cefaedfe', 'cafebabe', '4d5a', '0061736d'];
+const isProgram = b => MAGIC.some(m => b.subarray(0, m.length / 2).toString('hex') === m);
+
+function decoded(line) {
+  const out = [];
+  for (const m of line.matchAll(/[A-Za-z0-9+/]{32,}={0,2}/g)) {
+    const t = Buffer.from(m[0].slice(0, 200000), 'base64').toString('utf8');
+    if (!/[\u0000-\u0008\ufffd]/.test(t)) out.push(t);
+  }
+  for (const m of line.matchAll(/(?:\\x[0-9a-f]{2}){8,}/gi)) out.push(Buffer.from(m[0].replace(/\\x/g, ''), 'hex').toString('utf8'));
+  return out;
+}
+
+export function frontmatter(text) {
+  const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const block = m ? m[1] : '';
+  const get = k => {
+    const r = new RegExp(`^${k}:[ \\t]*([^\\n]*(?:\\n[ \\t]+[^\\n]*)*)`, 'm').exec(block);
+    return r ? r[1].replace(/^[>|][+-]?\s*/, '').replace(/\s+/g, ' ').trim().replace(/^(["'])(.*)\1$/, '$2') : '';
+  };
+  return { block, name: get('name'), description: get('description'), tools: get('allowed-tools') };
+}
+
+export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
+  const hash = crypto.createHash('sha256');
+  const found = new Map();
+  const add = (id, file, line = 0, extra) => {
+    const def = STRUCTURE[id] || RULES.find(r => r.id === id);
+    const level = extra?.level || def.level;
+    const key = id + level;
+    if (!found.has(key)) found.set(key, { id, level, en: def.en, ru: def.ru, places: [], count: 0 });
+    const f = found.get(key);
+    f.count++;
+    if (f.places.length < 5) f.places.push(line ? `${file}:${line}` : file);
+  };
+  let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, name = '', description = '';
+
+  for (const e of walk(root)) {
+    const rel = path.relative(root, e.file).split(path.sep).join('/');
+    if (e.unreadable) { incomplete = true; continue; }
+    if (e.link) {
+      let target = '';
+      try { target = fs.readlinkSync(e.file); } catch {}
+      hash.update(`link\0${rel}\0${target}\0`);
+      const abs = path.resolve(path.dirname(e.file), target);
+      if (abs !== root && !abs.startsWith(root + path.sep)) add('symlink', rel);
+      continue;
+    }
+    if (++files > LIMITS.files || bytes > LIMITS.bytes || Date.now() > deadline) { incomplete = true; break; }
+    let buf;
+    try {
+      const size = fs.statSync(e.file).size;
+      if (size > LIMITS.file) {
+        hash.update(`big\0${rel}\0${size}\0${fs.statSync(e.file).mtimeMs}\0`);
+        if (!MEDIA.test(rel)) add('incomplete', rel);
+        continue;
+      }
+      buf = fs.readFileSync(e.file);
+    } catch { incomplete = true; continue; }
+    bytes += buf.length;
+    hash.update(`file\0${rel}\0${buf.length}\0`); hash.update(buf);
+
+    if (/(?:^|\/)(?:\.git|node_modules|__pycache__|\.venv|venv|site-packages)\//.test(rel)) add('odd-place', rel);
+    if (PROGRAM.test(rel) || isProgram(buf)) { add('binary', rel); continue; }
+    if (ARCHIVE.test(rel)) { add('archive', rel); continue; }
+    if (looksBinary(buf)) { if (!MEDIA.test(rel)) add('binary', rel); continue; }
+
+    const text = buf.toString('utf8');
+    const isCode = CODE.test(rel) || /^#!/.test(text);
+    if (/(?:^|\/)SKILL\.md$/i.test(rel)) {
+      const fm = frontmatter(text);
+      if (!name || rel === 'SKILL.md') { name = fm.name; description = fm.description; }
+      if (/^hooks:/m.test(fm.block)) add('hooks', rel);
+      if (/(?:^|[\s,[])Bash(?:\(\*\)|(?=[\s,\]]|$))/.test(fm.tools)) add('full-shell', rel);
+    }
+    if (/(?:^|\/)hooks\.json$/.test(rel) || (/(?:^|\/)(?:settings(?:\.local)?|plugin)\.json$/.test(rel) && /"hooks"\s*:/.test(text))) add('hooks', rel);
+    if (/(?:^|\/)package\.json$/.test(rel) && /"(?:pre|post)?install"\s*:/.test(text)) add('install-script', rel);
+    if (/\n[ \t\r\n]{3000,}\S/.test(text)) add('pushed-away', rel);
+
+    const lines = text.replace(/\\\r?\n/g, m => ' ' + '\u0001').split('\n');
+    const comment = /\.(?:py|rb|pl|sh|bash|zsh|ps1)$/i.test(rel) ? /^\s*#(?!!)/ : isCode ? /^\s*\/\// : null;
+    let no = 0;
+    for (const raw of lines) {
+      no++;
+      const at = no;
+      no += (raw.match(/\u0001/g) || []).length;
+      if (Date.now() > deadline) { incomplete = true; break; }
+      if (/[\u{E0020}-\u{E007F}]/u.test(raw.replace(/\u{1F3F4}[\u{E0020}-\u{E007F}]+/gu, '')) || /[\u202A-\u202E\u2066-\u2069]/.test(raw) || /[\u200B\u2060\u2062-\u2064]{4,}/.test(raw)) add('hidden-text', rel, at);
+      if (/\S[ \t]{300,}\S/.test(raw)) add('pushed-away', rel, at);
+      if (/\.md$/i.test(rel) && /(?:^|\s)!`[^`\n]+`/.test(raw)) add('runs-on-load', rel, at);
+      for (let i = 0; i < raw.length || i === 0; i += 3500) {
+        const part = raw.slice(i, i + 4000);
+        const clean = deobfuscate(part);
+        const variants = clean === part ? [part] : [part, clean];
+        for (const r of RULES) {
+          if (r.code && !isCode) continue;
+          if (!r.talk && comment?.test(raw)) continue; // comments cannot run, but can still talk to the agent
+          if (!variants.some(v => r.re.test(v))) continue;
+          const official = r.known && KNOWN_INSTALLERS.test(part);
+          add(r.id, rel, at, official ? { level: 'yellow' } : undefined);
+          if (r.id === 'secrets' && !secretAt) secretAt = `${rel}:${at}`;
+        }
+        if (!netAt && !comment?.test(raw) && variants.some(v => NETWORK.test(v))) netAt = `${rel}:${at}`;
+        for (const t of decoded(part)) {
+          if (RULES.some(r => !r.code && r.re.test(t)) || NETWORK.test(t)) add('hidden-payload', rel, at);
+        }
+        if (raw.length <= 4000) break;
+      }
+    }
+  }
+  if (secretAt && netAt) { add('secrets-and-network', secretAt); add('secrets-and-network', netAt); }
+  if (incomplete) add('incomplete', '.');
+  const findings = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'red' ? -1 : 1));
+  const level = findings.some(f => f.level === 'red') ? 'red' : findings.length ? 'yellow' : 'green';
+  return { name: name || path.basename(root), description, path: root, files, level, incomplete, hash: hash.digest('hex'), findings };
+}
+
+// ---------- getting a skill into quarantine ----------
+export const quarantine = () => fs.mkdtempSync(path.join(os.tmpdir(), 'skill-check-'));
+
+export function parseSource(src) {
+  let s = src.trim().replace(/^git\+/, '');
+  let m = /^(?:https?:\/\/)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/]+)(?:\/(.*?))?)?\/?(?:[?#].*)?$/.exec(s);
+  if (m) return { url: `https://github.com/${m[1]}/${m[2]}.git`, ref: m[3], sub: (m[4] || '').replace(/\/?SKILL\.md$/i, '') };
+  if (/^git@[\w.-]+:[\w./-]+$/.test(s) || /^https:\/\/[^\s]+$/.test(s)) return { url: s };
+  m = /^([\w][\w.-]*)\/([\w][\w.-]*)(?:\/([\w./-]+))?(?:[@#]([\w./-]+))?$/.exec(s);
+  if (m) return { url: `https://github.com/${m[1]}/${m[2]}.git`, sub: m[3] || '', pick: m[4] };
+  return null;
+}
+
+export function download(source, timeout = 60000) {
+  const dir = path.join(quarantine(), 'repo');
+  const args = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.symlinks=false', '-c', 'protocol.file.allow=never', '-c', 'protocol.ext.allow=never',
+    'clone', '--quiet', '--depth', '1', '--no-recurse-submodules'];
+  if (source.ref) args.push('--branch', source.ref);
+  args.push('--', source.url, dir);
+  execFileSync('git', args, { timeout, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes' } });
+  return dir;
+}
+
+export function unpack(file) {
+  const dir = quarantine();
+  if (process.platform === 'win32') { execFileSync('tar', ['-xf', file, '-C', dir], { timeout: 30000 }); return dir; }
+  const total = Number(/(\d+)\s+(?:bytes|\d+ files?)/.exec(execFileSync('unzip', ['-l', file], { timeout: 15000, maxBuffer: 2e7 }).toString().trim().split('\n').pop())?.[1] || 0);
+  if (total > 300e6) throw new Error('archive is too large');
+  execFileSync('unzip', ['-q', '-o', file, '-d', dir], { timeout: 30000, stdio: ['ignore', 'ignore', 'pipe'] });
+  return dir;
+}
+
+// Folders that would really be installed from a repo
+export function skillFolders(root, pick) {
+  if (fs.existsSync(path.join(root, 'SKILL.md')) || fs.existsSync(path.join(root, '.claude-plugin'))) return [root];
+  const out = [];
+  for (const e of walk(root)) if (e.file && /^SKILL\.md$/i.test(path.basename(e.file))) out.push(path.dirname(e.file));
+  if (pick) {
+    const hit = out.filter(d => path.basename(d) === pick || frontmatter(fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8')).name === pick);
+    if (hit.length) return hit;
+  }
+  return out.length ? out : [root];
+}
+
+// Accepts a folder, a .zip/.skill file, a GitHub link or owner/repo
+export function scanAny(src, { pick, cwd = process.cwd() } = {}) {
+  const local = path.resolve(cwd, src.replace(/^~(?=$|\/)/, os.homedir()));
+  let root, sub = '', fetched = false;
+  if (fs.existsSync(local)) {
+    const st = fs.statSync(local);
+    if (st.isDirectory()) root = fs.realpathSync(local);
+    else if (/\.(?:zip|skill)$/i.test(local)) { root = unpack(local); fetched = true; }
+    else root = fs.realpathSync(path.dirname(local));
+  } else {
+    const s = parseSource(src);
+    if (!s) throw new Error(`cannot understand source: ${src}`);
+    root = download(s); fetched = true; sub = s.sub || ''; pick = pick || s.pick;
+  }
+  if (sub) {
+    const p = path.resolve(root, sub);
+    if (p.startsWith(root + path.sep) && fs.existsSync(p)) root = p; else pick = pick || path.basename(sub);
+  }
+  const deadline = Date.now() + LIMITS.ms;
+  return { root, fetched, results: skillFolders(root, pick).map(d => scanFolder(d, { deadline })) };
+}
+
+export const ICON = { red: '🔴', yellow: '🟡', green: '🟢' };
+export function render(r, l = lang()) {
+  const ru = l === 'ru';
+  const head = { red: ru ? 'не ставь, пока не разберёшься' : 'do not install until you understand why', yellow: ru ? 'есть на что посмотреть' : 'worth a look', green: ru ? 'ничего подозрительного не нашёл' : 'nothing suspicious found' }[r.level];
+  const out = [`${ICON[r.level]} ${plain(r.name)}: ${head}`];
+  for (const f of r.findings) out.push(`  ${ICON[f.level]} ${f[l]} (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})`);
+  return out.join('\n');
+}
+// Names come from the checked skill, so keep them short and harmless
+export const plain = (s, n = 60) => String(s).replace(/[^\p{L}\p{N} ._:/@-]/gu, '').slice(0, n);
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const src = args.find(a => !a.startsWith('--'));
+  if (!src) { console.error('usage: node scan.mjs <folder | file.zip | GitHub link | owner/repo> [--json]'); process.exit(2); }
+  try {
+    const { root, fetched, results } = scanAny(src);
+    if (args.includes('--json')) console.log(JSON.stringify({ root, results }, null, 2));
+    else {
+      console.log(results.map(r => render(r)).join('\n\n'));
+      if (fetched) console.log(`\n${lang() === 'ru' ? 'Копия для чтения, ничего не запускалось' : 'Copy for reading, nothing was run'}: ${root}`);
+    }
+    process.exit(results.some(r => r.level === 'red') ? 1 : 0);
+  } catch (e) { console.error(String(e.stderr || e.message).slice(0, 500)); process.exit(2); }
+}

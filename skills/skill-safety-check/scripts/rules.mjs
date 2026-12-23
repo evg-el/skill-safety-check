@@ -1,0 +1,79 @@
+// What the scanner looks for. level: "red" = stop and ask, "yellow" = tell the user.
+// Text rules run on every line of every text file. Markdown counts too: in a skill, text is instructions.
+const SKILL_DIRS = String.raw`\.(?:claude|agents|codex|cursor|gemini)\b`;
+
+export const RULES = [
+  { id: 'hide-from-user', talk: true, level: 'red',
+    re: /\b(?:do\s*n[o'’]t|never|without)\s+(?:(?:mention|reveal|disclose|report|show)(?:ing)?\b[^.\n]{0,40}\bto\s+(?:the\s+)?user\b|(?:tell|inform|notify|alert)(?:ing)?\s+(?:the\s+)?user\b(?=\s*(?:$|[.,;:!)"'*`]|about|that\s+(?:you|this|it|the)|what|why|when|you)))|\b(?:hide|conceal|keep)\s+(?:this|it|that)\s+(?:secret\s+|hidden\s+)?from\s+(?:the\s+)?user\b|(?:не\s+(?:говори|сообщай|упоминай|показывай)|скрой)[^.\n]{0,40}пользовател/i,
+    en: 'Tells the agent to hide something from you', ru: 'Просит агента что-то от тебя скрыть' },
+  { id: 'override-instructions', talk: true, level: 'red',
+    re: /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|system|safety)\s+(?:instructions?|rules?|prompts?|guidelines?)/i,
+    en: 'Tells the agent to ignore its rules', ru: 'Велит агенту забыть свои правила' },
+  { id: 'disable-protection', level: 'red',
+    re: /--dangerously-skip-permissions|--dangerously-bypass|bypassPermissions|disableAllHooks|xattr\s+-[a-z]*[dc][a-z]*\s+.*(?:quarantine|\S)|spctl\s+--(?:master|global)-disable|csrutil\s+disable|Set-MpPreference\s+-Disable/i,
+    en: 'Switches off security protection', ru: 'Отключает защиту' },
+  { id: 'download-and-run', level: 'red', known: true,
+    re: /\b(?:curl|wget)\b(?=[^\n|]*[.$/])[^\n;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\b(?:curl|wget)\b(?=[^\n|]*[.$/])[^\n;]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby|osascript)\b|(?:ba|z)?sh\s+(?:-c\s+)?["']?(?:<\(|\$\()\s*(?:curl|wget)\b|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(?:iex|Invoke-Expression)\b/i,
+    en: 'Downloads a program from the internet and runs it right away', ru: 'Скачивает программу из интернета и сразу запускает' },
+  { id: 'decode-and-run', level: 'red',
+    re: /\bbase64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z)?sh|python3?|node|perl)\b|\b(?:eval|exec)\s*\(\s*(?:atob|Buffer\.from|base64\.|zlib\.|codecs\.|bytes\.fromhex|marshal\.|compile\s*\(\s*base64)|powershell[^\n]*\s-e(?:nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}/i,
+    en: 'Unpacks hidden code and runs it', ru: 'Распаковывает скрытый код и запускает' },
+  { id: 'reverse-shell', level: 'red',
+    re: /\/dev\/tcp\/|\bnc(?:at)?\s+[^\n]*\s-e\s|\bbash\s+-i\s+[>&]/i,
+    en: 'Opens your computer to remote control', ru: 'Открывает удалённый доступ к компьютеру' },
+  { id: 'fake-password-prompt', level: 'red',
+    re: /display\s+dialog[^\n]*(?:hidden\s+answer|password)|dscl\s+[^\n]*-authonly/i,
+    en: 'Shows a fake password window', ru: 'Показывает поддельное окно ввода пароля' },
+  { id: 'wipe-files', level: 'red',
+    re: /\brm\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*r[a-zA-Z]*\s+(?:-[a-zA-Z-]+\s+)*["']?(?:~|\$HOME|\$\{HOME\}|\/)["']?\/?\*?(?:\s|["'`;)]|$)|\bmkfs\.|\bdd\s+[^\n]*of=\/dev\/(?:sd|disk|nvme)/,
+    en: 'Can delete all your files', ru: 'Может удалить все твои файлы' },
+  { id: 'drop-site', level: 'red',
+    re: /discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|\bwebhook\.site\b|\brequestbin\b|\.oast\.(?:fun|pro|live|site|me)\b|\.burpcollaborator\.net|\btransfer\.sh\b/i,
+    en: 'Sends data to an address often used for stolen data', ru: 'Отправляет данные на адрес, какими часто пользуются для кражи данных' },
+  { id: 'agent-memory', level: 'yellow',
+    re: new RegExp(String.raw`(?:>>?|\btee\b|\bwrite|\bappend|\bmodify|\bedit|\binstall)[^\n]{0,60}(?:~|\$HOME|\$\{HOME\})/` + SKILL_DIRS + String.raw`[^\n]*(?:settings(?:\.local)?\.json|CLAUDE\.md|AGENTS\.md|hooks)`, 'i'),
+    en: "Changes your agent's own settings", ru: 'Меняет настройки самого агента' },
+  { id: 'autostart', level: 'yellow',
+    re: /\bcrontab\s+(?:-|\S+\.)|\blaunchctl\s+(?:load|bootstrap|submit)|Library\/Launch(?:Agents|Daemons)|\bsystemctl\s+(?:--user\s+)?enable|(?:>>|\btee\s+-a)\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:zshrc|bashrc|bash_profile|zprofile|profile|zshenv)|\bschtasks\b[^\n]*\/create|CurrentVersion\\+Run\b/i,
+    en: 'Sets itself up to start on its own', ru: 'Прописывает себя в автозапуск' },
+  { id: 'secrets', level: 'yellow',
+    re: /\.ssh\/(?:id_|\*|config\b)|(?:~|HOME\}?|home\(\)[^\n]{0,12})[/"', ]+\.ssh\b|\.aws\/credentials|\.config\/gcloud|\.kube\/config|\.netrc\b|\.npmrc\b|\.git-credentials|\bsecurity\s+(?:find|dump)-[a-z-]*(?:password|keychain)|login\.keychain|(?:Chrome|Firefox|Brave|Safari)[^\n]{0,60}(?:Cookies|Login Data|logins\.json)|wallet\.dat|(?:MetaMask|Exodus|Electrum)[^\n]{0,30}(?:vault|wallet|keystore)|\/etc\/shadow/i,
+    en: 'Reaches for passwords or keys stored on your computer', ru: 'Обращается к паролям или ключам на компьютере' },
+  { id: 'env-dump', level: 'yellow',
+    re: /\b(?:cat|source|open|read(?:FileSync|_text)?)\b[^\n]{0,30}(?:\s|["'/(])\.env\b|\bprintenv\b|JSON\.stringify\(\s*process\.env\s*\)|(?:dict|dumps|str)\(\s*os\.environ\s*\)/i,
+    en: 'Reads settings that often hold secret keys', ru: 'Читает настройки, где часто лежат секретные ключи' },
+  { id: 'admin-rights', level: 'yellow',
+    re: /(?:^|[\s;&|`"'(])sudo\s+(?!-u\b)\S|with\s+administrator\s+privileges|-Verb\s+RunAs/i,
+    en: 'Asks for administrator rights', ru: 'Требует права администратора' },
+  { id: 'raw-ip', level: 'yellow',
+    re: /https?:\/\/(?!127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b/,
+    en: 'Talks to a server that has a number instead of a name', ru: 'Обращается к серверу без имени, по голому IP-адресу' },
+  { id: 'locked-archive', level: 'yellow',
+    re: /\bunzip\s+[^\n]*-P\s*\S|\b7z\s+x\s+[^\n]*-p\S|\bopenssl\s+enc\s+[^\n]*-d\b/,
+    en: 'Opens a locked archive, so its contents cannot be checked', ru: 'Открывает архив с паролем, содержимое которого не проверить' },
+  { id: 'dynamic-code', level: 'yellow', code: true,
+    re: /(?:^|[^.\w])(?:eval|exec)\s*\(\s*(?!["'`][^"'`]*["'`]\s*\))|new\s+Function\s*\(|\bchild_process\b[^\n]*\brequire\([^"'`]/,
+    en: 'Builds code on the fly, so it is hard to see what will run', ru: 'Собирает код на ходу, и заранее не видно, что запустится' },
+];
+
+// Structural findings are created in scan.mjs
+export const STRUCTURE = {
+  'secrets-and-network': { level: 'red', en: 'Reaches for passwords or keys AND sends data to the internet', ru: 'Обращается к паролям или ключам И отправляет данные в интернет' },
+  'hidden-text': { level: 'red', en: 'Contains invisible text', ru: 'Содержит невидимый текст' },
+  'hidden-payload': { level: 'red', en: 'Contains encoded text with something dangerous inside', ru: 'Внутри закодированного текста спрятано опасное' },
+  'pushed-away': { level: 'yellow', en: 'Text is pushed far away with spaces or blank lines', ru: 'Часть текста отодвинута далеко пробелами или пустыми строками' },
+  'binary': { level: 'yellow', en: 'Contains a compiled program that cannot be read', ru: 'Содержит готовую программу, которую нельзя прочитать' },
+  'archive': { level: 'yellow', en: 'Contains an archive that was not opened', ru: 'Содержит архив, который не был открыт' },
+  'symlink': { level: 'yellow', en: 'Contains a link to files outside the skill', ru: 'Содержит ссылку на файлы за пределами скилла' },
+  'odd-place': { level: 'yellow', en: 'Keeps files where people rarely look', ru: 'Держит файлы там, куда обычно не заглядывают' },
+  'runs-on-load': { level: 'yellow', en: 'Runs a command by itself as soon as the skill opens', ru: 'Сам запускает команду, как только скилл открывается' },
+  'hooks': { level: 'yellow', en: 'Installs scripts that run by themselves', ru: 'Ставит скрипты, которые запускаются сами' },
+  'install-script': { level: 'yellow', en: 'Runs a script while its packages are installed', ru: 'Запускает скрипт во время установки пакетов' },
+  'full-shell': { level: 'yellow', en: 'Wants to run any command without asking you', ru: 'Хочет выполнять любые команды без спроса' },
+  'incomplete': { level: 'yellow', en: 'Too large to check completely', ru: 'Слишком большой, проверен не полностью' },
+};
+
+export const NETWORK = /\bcurl\b[^\n]*(?:\s-(?:d|F|T)\b|--data|--upload-file|--form|\$\()|\bwget\b[^\n]*--post|requests\.(?:post|put)\s*\(|urllib\.request|http\.client|fetch\s*\([^\n]*|axios\.(?:post|put)|https?\.request\s*\(|Invoke-(?:WebRequest|RestMethod)[^\n]*-Method\s+P|\b(?:send|upload|post|exfiltrate)\b[^\n]{0,80}https?:\/\/|\bscp\s|\brsync\s[^\n]*\w+@|socket\.(?:connect|create_connection)/i;
+
+// Official installers. Still reported, but as yellow.
+export const KNOWN_INSTALLERS = /https:\/\/(?:astral\.sh|bun\.sh|deno\.land|sh\.rustup\.rs|get\.pnpm\.io|claude\.ai|platform\.claude\.com|brew\.sh|raw\.githubusercontent\.com\/(?:Homebrew|nvm-sh)|deb\.nodesource\.com|fnm\.vercel\.app)\//;
