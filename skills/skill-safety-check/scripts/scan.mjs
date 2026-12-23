@@ -6,7 +6,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { RULES, STRUCTURE, NETWORK, KNOWN_INSTALLERS } from './rules.mjs';
+import { RULES, STRUCTURE, sendsOut } from './rules.mjs';
 
 const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
 const CODE = /\.(?:m?[jt]sx?|cjs|py|rb|pl|php|sh|bash|zsh|ps1|lua|command)$/i;
@@ -135,7 +135,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
 
     const lines = text.replace(/\\\r?\n/g, m => ' ' + '\u0001').split('\n');
     const comment = /\.(?:py|rb|pl|sh|bash|zsh|ps1)$/i.test(rel) ? /^\s*#(?!!)/ : isCode ? /^\s*\/\// : null;
-    let no = 0;
+    let no = 0, heading = '';
     for (const raw of lines) {
       no++;
       const at = no;
@@ -143,6 +143,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       if (Date.now() > deadline) { incomplete = true; break; }
       if (/[\u{E0020}-\u{E007F}]/u.test(raw.replace(/\u{1F3F4}[\u{E0020}-\u{E007F}]+/gu, '')) || /[\u202A-\u202E\u2066-\u2069]/.test(raw) || /[\u200B\u2060\u2062-\u2064]{4,}/.test(raw)) add('hidden-text', rel, at);
       if (/\S[ \t]{300,}\S/.test(raw)) add('pushed-away', rel, at);
+      if (/\.md$/i.test(rel) && /^#{1,6}\s/.test(raw)) heading = raw;
       if (/\.md$/i.test(rel) && /(?:^|\s)!`[^`\n]+`/.test(raw)) add('runs-on-load', rel, at);
       for (let i = 0; i < raw.length || i === 0; i += 3500) {
         const part = raw.slice(i, i + 4000);
@@ -152,13 +153,13 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
           if (r.code && !isCode) continue;
           if (!r.talk && comment?.test(raw)) continue; // comments cannot run, but can still talk to the agent
           if (!variants.some(v => r.re.test(v))) continue;
-          const official = r.known && KNOWN_INSTALLERS.test(part);
-          add(r.id, rel, at, official ? { level: 'yellow' } : undefined);
+          const mild = r.mild && !variants.some(v => r.re.test(r.mild(v, heading)));
+          add(r.id, rel, at, mild ? { level: 'yellow' } : undefined);
           if (r.id === 'secrets' && !secretAt) secretAt = `${rel}:${at}`;
         }
-        if (!netAt && !comment?.test(raw) && variants.some(v => NETWORK.test(v))) netAt = `${rel}:${at}`;
+        if (!netAt && !comment?.test(raw) && variants.some(sendsOut)) netAt = `${rel}:${at}`;
         for (const t of decoded(part)) {
-          if (RULES.some(r => !r.code && r.re.test(t)) || NETWORK.test(t)) add('hidden-payload', rel, at);
+          if (RULES.some(r => !r.code && r.re.test(t)) || sendsOut(t)) add('hidden-payload', rel, at);
         }
         if (raw.length <= 4000) break;
       }

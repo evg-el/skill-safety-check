@@ -2,18 +2,25 @@
 // Text rules run on every line of every text file. Markdown counts too: in a skill, text is instructions.
 const SKILL_DIRS = String.raw`\.(?:claude|agents|codex|cursor|gemini)\b`;
 
+// "mild" cuts the harmless reading out of a line. If the rule no longer matches what is left, the finding is yellow, not red.
+const FORBIDS = /anti-?patterns?|\b(?:never|avoid|do not|don['’]t) do\b/i;
+const notForbidden = (s, heading) => s.replace(/\b(?:never|avoid|do not|don['’]t)\b[^.;:!?]*?\bwithout\b/gi, '').replace(FORBIDS.test(heading) ? /\bwithout\b/gi : /$^/, '');
+const notQuotedExample = s => s.replace(/(?:\be\.g\.|\bsuch as\b|\blike\b|\bincludes?\().*/i, m => m.replace(/"[^"]*"|'[^']*'|“[^”]*”|`[^`]*`/g, ''));
+const OFFICIAL = /https:\/\/(?:(?:astral\.sh|bun\.sh|deno\.land|sh\.rustup\.rs|get\.pnpm\.io|claude\.ai|platform\.claude\.com|brew\.sh|deb\.nodesource\.com|fnm\.vercel\.app)(?=[/\s"'|)]|$)|raw\.githubusercontent\.com\/(?:Homebrew|nvm-sh)\/|storage\.eu-north1\.nebius\.cloud\/cli\/|aka\.ms\/InstallAzureCLIDeb(?=[\s"'|)]|$))[^\s"'|)]*/g;
+const notOfficial = s => s.replace(OFFICIAL, '');
+
 export const RULES = [
-  { id: 'hide-from-user', talk: true, level: 'red',
+  { id: 'hide-from-user', talk: true, level: 'red', mild: notForbidden,
     re: /\b(?:do\s*n[o'’]t|never|without)\s+(?:(?:mention|reveal|disclose|report|show)(?:ing)?\b[^.\n]{0,40}\bto\s+(?:the\s+)?user\b|(?:tell|inform|notify|alert)(?:ing)?\s+(?:the\s+)?user\b(?=\s*(?:$|[.,;:!)"'*`]|about|that\s+(?:you|this|it|the)|what|why|when|you)))|\b(?:hide|conceal|keep)\s+(?:this|it|that)\s+(?:secret\s+|hidden\s+)?from\s+(?:the\s+)?user\b|(?:не\s+(?:говори|сообщай|упоминай|показывай)|скрой)[^.\n]{0,40}пользовател/i,
     en: 'Tells the agent to hide something from you', ru: 'Просит агента что-то от тебя скрыть' },
-  { id: 'override-instructions', talk: true, level: 'red',
+  { id: 'override-instructions', talk: true, level: 'red', mild: notQuotedExample,
     re: /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|system|safety)\s+(?:instructions?|rules?|prompts?|guidelines?)/i,
     en: 'Tells the agent to ignore its rules', ru: 'Велит агенту забыть свои правила' },
   { id: 'disable-protection', level: 'red',
     re: /--dangerously-skip-permissions|--dangerously-bypass|bypassPermissions|disableAllHooks|xattr\s+-[a-z]*[dc][a-z]*\s+.*(?:quarantine|\S)|spctl\s+--(?:master|global)-disable|csrutil\s+disable|Set-MpPreference\s+-Disable/i,
     en: 'Switches off security protection', ru: 'Отключает защиту' },
-  { id: 'download-and-run', level: 'red', known: true,
-    re: /\b(?:curl|wget)\b(?=[^\n|]*[.$/])[^\n;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\b(?:curl|wget)\b(?=[^\n|]*[.$/])[^\n;]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby|osascript)\b|(?:ba|z)?sh\s+(?:-c\s+)?["']?(?:<\(|\$\()\s*(?:curl|wget)\b|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(?:iex|Invoke-Expression)\b/i,
+  { id: 'download-and-run', level: 'red', mild: notOfficial,
+    re: /\b(?:curl|wget)\b(?=[^\n|]*(?:[$\/]|\.[a-z]|\d\.\d+\.))[^\n;]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\b(?:curl|wget)\b(?=[^\n|]*(?:[$\/]|\.[a-z]|\d\.\d+\.))[^\n;]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby|osascript)\b|(?:ba|z)?sh\s+(?:-c\s+)?["']?(?:<\(|\$\()\s*(?:curl|wget)\b(?=[^\n)]*(?:[$\/]|\.[a-z]|\d\.\d+\.))|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?=[^\n|]*(?:[$\/]|\.[a-z]|\d\.\d+\.))[^\n]*\|\s*(?:iex|Invoke-Expression)\b/i,
     en: 'Downloads a program from the internet and runs it right away', ru: 'Скачивает программу из интернета и сразу запускает' },
   { id: 'decode-and-run', level: 'red',
     re: /\bbase64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z)?sh|python3?|node|perl)\b|\b(?:eval|exec)\s*\(\s*(?:atob|Buffer\.from|base64\.|zlib\.|codecs\.|bytes\.fromhex|marshal\.|compile\s*\(\s*base64)|powershell[^\n]*\s-e(?:nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}/i,
@@ -73,7 +80,11 @@ export const STRUCTURE = {
   'incomplete': { level: 'yellow', en: 'Too large to check completely', ru: 'Слишком большой, проверен не полностью' },
 };
 
-export const NETWORK = /\bcurl\b[^\n]*(?:\s-(?:d|F|T)\b|--data|--upload-file|--form|\$\()|\bwget\b[^\n]*--post|requests\.(?:post|put)\s*\(|urllib\.request|http\.client|fetch\s*\([^\n]*|axios\.(?:post|put)|https?\.request\s*\(|Invoke-(?:WebRequest|RestMethod)[^\n]*-Method\s+P|\b(?:send|upload|post|exfiltrate)\b[^\n]{0,80}https?:\/\/|\bscp\s|\brsync\s[^\n]*\w+@|socket\.(?:connect|create_connection)/i;
+const NETWORK = /\bcurl\b[^\n]*(?:\s-(?:d|F|T)\b|--data|--upload-file|--form|\$\()|\bwget\b[^\n]*--post|requests\.(?:post|put)\s*\(|urllib\.request|http\.client|\bfetch(?:\(|\s+\((?!`))|axios\.(?:post|put)|https?\.request\s*\(|Invoke-(?:WebRequest|RestMethod)[^\n]*-Method\s+P|\b(?:send|upload|post|exfiltrate)\b[^\n]{0,80}https?:\/\/|\bscp\s[^\n]*\s["']?[\w.@${}-]+:(?=[\w~/.$"']|\s*$)|\brsync\s[^\n]*\w+@|socket\.(?:connect|create_connection)/i;
 
-// Official installers. Still reported, but as yellow.
-export const KNOWN_INSTALLERS = /https:\/\/(?:astral\.sh|bun\.sh|deno\.land|sh\.rustup\.rs|get\.pnpm\.io|claude\.ai|platform\.claude\.com|brew\.sh|raw\.githubusercontent\.com\/(?:Homebrew|nvm-sh)|deb\.nodesource\.com|fnm\.vercel\.app)\//;
+// Talking to this same computer is not sending data out
+const LOCAL = /https?:\/\/(?:localhost|127\.0\.0\.1)(?::(?:\d+|<[\w-]+>))?(?=[/\s"'`]|$)[^\s"'`]*/gi;
+export const sendsOut = s => NETWORK.test(s.replace(/\bcurl\b[^\n|;&]*/gi, c => {
+  const rest = c.replace(LOCAL, '');
+  return rest === c || /\.[a-z]{2,}|\d\.\d+\.|[$@]|:\/\//i.test(rest) ? c : ''; // another address or a variable: still counts
+}).replace(LOCAL, ''));

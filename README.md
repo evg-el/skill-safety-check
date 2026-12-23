@@ -58,7 +58,7 @@ Everything runs on your computer. Nothing is sent anywhere; `git` only downloads
 
 ## Tests
 
-`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. It has **not** been measured on real malicious skills; the tests use harmless imitations.
+`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 36 skills and plugins installed on one real computer: 20 green, 13 yellow, 3 red, and all 3 red ones were false alarms, so read the line it points to before you delete anything. It has **not** been measured on real malicious skills; the tests use harmless imitations.
 
 ## По-русски
 
