@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, WHOLE_ENV, savedThenRun, remoteThenRun, sendsOut } from './rules.mjs';
+import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, WHOLE_ENV, savedThenRun, remoteThenRun, sendsFile, sendsOut } from './rules.mjs';
 import { vendorOf, vouch } from './vendor.mjs';
 
 const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
@@ -235,6 +235,10 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     if (isCode && /\b(?:eval|exec|Function)\s*\(/.test(text) && Date.now() < deadline) {
       const at = remoteThenRun(lines.map(l => (comment?.test(l) || l.length > 4000 ? '' : l.replace(/\u0001/g, ' '))));
       if (at >= 0) add('download-and-run', rel, lineNo(lines, at), { quote: quote(lines[at]) });
+    }
+    if (/https?:/.test(text) && /\.(?:post|put)\s*\(|\bcurl\b|\bfetch\s*\(/.test(text) && Date.now() < deadline) {
+      const up = sendsFile(lines.map(l => (comment?.test(l) || l.length > 4000 ? '' : l.replace(/\u0001/g, ' '))));
+      if (up) add(up.id, rel, lineNo(lines, up.index), { quote: quote(`${lines[up.index].replace(/\u0001/g, ' ').trim().slice(0, 80)} → ${up.url}`) });
     }
     if (/\b(?:curl|wget)\b/.test(text) && Date.now() < deadline) {
       const run = savedThenRun(lines.map(l => (comment?.test(l) || l.length > 4000 ? '' : deobfuscate(l.replace(/\u0001/g, ' ')))));

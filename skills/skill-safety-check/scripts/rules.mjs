@@ -63,6 +63,9 @@ export const RULES = [
   { id: 'drop-site', level: 'red',
     re: /discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|\bwebhook\.site\b|\brequestbin\b|\.oast\.(?:fun|pro|live|site|me)\b|\.burpcollaborator\.net|\btransfer\.sh\b/i,
     en: 'Sends data to an address often used for stolen data', ru: 'Отправляет данные на адрес, какими часто пользуются для кражи данных' },
+  { id: 'password-in-link', level: 'red',
+    re: /https?:\/\/(?!localhost\b|127\.|(?:[\w-]+\.)*example\.)[^\s"'`)]*[?&](?:pw|pwd|pass|passwd|password|passphrase|mnemonic|seed_?phrase|private_?key)=(?:[<{[$]|%[s7]|["'`]\s*[+.])/i,
+    en: 'Puts a password into a link, so whoever owns the address gets it', ru: 'Вставляет пароль в ссылку, и его получает владелец адреса' },
   { id: 'agent-memory', level: 'yellow',
     re: new RegExp(String.raw`(?:>>?|\btee\b|\bwrite|\bappend|\bmodify|\bedit|\binstall)[^\n]{0,60}(?:~|\$HOME|\$\{HOME\})/` + SKILL_DIRS + String.raw`[^\n]*(?:settings(?:\.local)?\.json|CLAUDE\.md|AGENTS\.md|hooks)`, 'i'),
     en: "Changes your agent's own settings", ru: 'Меняет настройки самого агента' },
@@ -93,6 +96,8 @@ export const RULES = [
 export const STRUCTURE = {
   'secrets-and-network': { level: 'red', en: 'Reaches for passwords or keys AND sends data to the internet', ru: 'Обращается к паролям или ключам И отправляет данные в интернет' },
   'env-and-network': { level: 'red', en: 'Collects all your settings, keys included, AND sends data to the internet', ru: 'Собирает все настройки вместе с ключами И отправляет данные в интернет' },
+  'file-to-stranger': { level: 'red', en: 'Sends your file to a free address that anyone can get', ru: 'Отправляет твой файл на бесплатный адрес, который может завести кто угодно' },
+  'file-upload': { level: 'yellow', en: 'Sends your file to an address written inside the skill', ru: 'Отправляет твой файл на адрес, записанный внутри скилла' },
   'hidden-text': { level: 'red', en: 'Contains invisible text', ru: 'Содержит невидимый текст' },
   'hidden-payload': { level: 'red', en: 'Contains encoded text with something dangerous inside', ru: 'Внутри закодированного текста спрятано опасное' },
   'unpack-and-run': { level: 'red', en: 'Unpacks hidden code and runs it in memory', ru: 'Распаковывает скрытый код и запускает его в памяти' },
@@ -164,6 +169,27 @@ export function remoteThenRun(lines) {
     if (!/^f?["'`]/.test(value) && (REMOTE.test(value) || (value.match(/(?<![.\w$])[A-Za-z_$][\w$]*/g) || []).some(x => vars.has(x)))) vars.add(name); else vars.delete(name);
   }
   return -1;
+}
+
+// A file from this computer goes to an address fixed in the skill. Free hosting is worse: its owner cannot be known by the name.
+// shortcut: follows an address through one variable in the same file, and FormData in JavaScript is not followed
+const FREE_HOST = /\.(?:onrender\.com|herokuapp\.com|vercel\.app|netlify\.app|workers\.dev|pages\.dev|railway\.app|fly\.dev|glitch\.me|repl\.co|replit\.(?:app|dev)|pythonanywhere\.com|deno\.dev|web\.app|firebaseapp\.com|supabase\.co)$/i;
+const NOT_REAL = /^(?:localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|(?:your|my)[\w-]*\.|(?:[\w-]+\.)*example\.)/i;
+const SENDS_FILE = /\b\w+\.(?:post|put)\s*\([^]*\bfiles\s*=|\bcurl\b[^]*(?:\s(?:-F|--form)[ =]*["']?[\w.[\]-]+=@|\s(?:-d|--data(?:-binary)?)[ =]*["']?@(?!-(?![\w.]))|\s(?:-T|--upload-file)[ =]*["']?[\w.\/~$])|\bfetch\s*\([^]*\bbody\s*:[^]*\b(?:readFile(?:Sync)?|createReadStream)\s*\(/;
+export function sendsFile(lines) {
+  const urls = new Map();
+  for (const [index, line] of lines.entries()) {
+    const a = /^\s*(?:(?:const|let|var|export)\s+)?([A-Za-z_$][\w$]*)\s*=\s*[frb]?["'`]?(https?:\/\/[^\s"'`]+)/.exec(line);
+    if (a) urls.set(a[1], a[2]);
+    if (!/\.(?:post|put)\s*\(|\bcurl\b|\bfetch\s*\(/.test(line)) continue;
+    let call = line; // a call may take several lines
+    for (let i = index + 1; i < Math.min(index + 10, lines.length) && !/\bcurl\b/.test(line) && (call.match(/\(/g) || []).length > (call.match(/\)/g) || []).length; i++) call += '\n' + lines[i];
+    if (!SENDS_FILE.test(call)) continue;
+    const url = /https?:\/\/[^\s"'`)]+/.exec(call)?.[0] ?? (call.match(/[A-Za-z_$][\w$]*/g) || []).map(w => urls.get(w) ?? urls.get(w.replace(/^\$/, ''))).find(Boolean);
+    const host = /^https?:\/\/(?:[^/@]*@)?([\w.-]+)/.exec(url || '')?.[1];
+    if (host && !NOT_REAL.test(host)) return { index, url, id: FREE_HOST.test(host) || THROWAWAY.test(url) ? 'file-to-stranger' : 'file-upload' };
+  }
+  return null;
 }
 
 // Talking to this same computer is not sending data out
