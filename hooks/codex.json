@@ -1,0 +1,17 @@
+{
+  "description": "Automatic safety check for agent skills (Codex)",
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume|clear|fork", "hooks": [
+        { "type": "command", "command": "node \"${PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs\" codex", "timeout": 60, "statusMessage": "Checking skills" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "^Bash$", "hooks": [
+        { "type": "command", "command": "node \"${PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs\" codex", "timeout": 120 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [
+        { "type": "command", "command": "node \"${PLUGIN_ROOT}/skills/skill-safety-check/scripts/hook.mjs\" codex", "timeout": 60 } ] }
+    ]
+  }
+}

@@ -74,4 +74,4 @@ The vendor is `vendor` in the scanner output: it comes from the download address
 
 ## Already installed skills
 
-Run the scanner on each folder in `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`. Report only red and yellow ones, then the count of the rest. If a red skill has already been used and the finding is real, go to "If a bad skill has already run".
+Run the scanner on each folder in `~/.claude/skills`, `.claude/skills`, `~/.agents/skills`, `.agents/skills`, `~/.codex/skills`. Report only red and yellow ones, then the count of the rest. If a red skill has already been used and the finding is real, go to "If a bad skill has already run".

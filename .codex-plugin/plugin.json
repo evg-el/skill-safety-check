@@ -1,0 +1,10 @@
+{
+  "name": "skill-safety-check",
+  "version": "0.2.0",
+  "description": "Checks agent skills automatically: before install, before their files run, and at session start. Explains in plain words what a skill does.",
+  "author": { "name": "evg-el", "url": "https://github.com/evg-el" },
+  "repository": "https://github.com/evg-el/skill-safety-check",
+  "license": "MIT",
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json"
+}

@@ -15,6 +15,8 @@ Install anyway?
 
 ## When it runs by itself (Claude Code)
 
+Codex works a little differently, see [In Codex](#in-codex).
+
 | Moment | What happens |
 |---|---|
 | Claude is about to install a skill or plugin with a command | The source is copied to a temporary folder, read, and removed. Red: you are asked first |
@@ -37,6 +39,14 @@ Install anyway?
 
 Any change to a skill, even one character, means a new check. If a check cannot be completed, it says so instead of staying silent.
 
+## In Codex
+
+Codex hooks cannot ask you a question, so a red skill is stopped, and you allow it by sending a message: `allow skill pdf-converter` (or `разрешаю скилл pdf-converter`). Only a message you type counts: the agent cannot allow it by repeating the command. The yes is remembered for that exact version.
+
+- Checked: installing a skill with a command, running a file from a skill, `$some-skill` in your message, new and changed skills at the start of a session.
+- When Codex opens the `SKILL.md` of a red skill by itself, you and the agent get a warning, but it is not stopped.
+- Removing a skill is shown, not stopped.
+
 ## Install
 
 Needs [Node.js](https://nodejs.org) 18+ and `git`. No other dependencies.
@@ -50,7 +60,16 @@ claude plugin install skill-safety-check@evg-el-tools
 
 Restart Claude Code. The first session shows how many skills were checked. To set the language, add `"env": { "SKILL_CHECK_LANG": "ru" }` (or `"en"`) to `~/.claude/settings.json`.
 
-**Other agents (Codex, Cursor and others):** `npx skills add evg-el/skill-safety-check`. There it works when you ask "check this skill" or when the agent decides to use it, not automatically.
+**Codex (new, not yet tried in a live Codex, only against its documentation):**
+
+```bash
+codex plugin marketplace add evg-el/skill-safety-check
+```
+
+1. Start `codex`, enter `/plugins` and install `skill-safety-check`.
+2. Start a new session, enter `/hooks`, read the hooks and trust them. **Until you do, Codex skips them and nothing is checked.** After an update Codex asks for this again.
+
+**Cursor and other agents:** `npx skills add evg-el/skill-safety-check`. There it works when you ask "check this skill" or when the agent decides to use it, not automatically.
 
 **Without an agent:**
 
@@ -79,7 +98,7 @@ Everything runs on your computer. Nothing is sent anywhere; `git` only downloads
 
 ## По-русски
 
-Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Знает приёмы декабрьской атаки 2026 года, когда около 10 000 поддельных скиллов попали в топ каталога skills.sh. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
+Плагин для Claude Code и Codex, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Знает приёмы декабрьской атаки 2026 года, когда около 10 000 поддельных скиллов попали в топ каталога skills.sh. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code. В Codex после установки открой `/hooks` и одобри хуки, иначе проверки не будет. Красный скилл там останавливается, а разрешить его можно сообщением «разрешаю скилл …».
 
 ## License
 

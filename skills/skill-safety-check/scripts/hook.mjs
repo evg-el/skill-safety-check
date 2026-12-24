@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs by itself inside Claude Code. Reads one event on stdin, answers with JSON.
+// Runs by itself inside Claude Code, and inside Codex as `hook.mjs codex`. Reads one event on stdin, answers with JSON.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -11,6 +11,9 @@ const HOME = os.homedir();
 const CONFIG = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
 const DATA = process.env.CLAUDE_PLUGIN_DATA || path.join(CONFIG, 'skill-safety-check');
 const STATE = path.join(DATA, 'state.json');
+// Codex cannot ask: it reports "ask" as an error and runs the command. So there we deny, and only a message typed by the person allows it
+const CODEX = process.argv[2] === 'codex';
+const CODEX_HOME = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const SELF = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const L = lang();
 const t = (en, ru) => (L === 'ru' ? ru : en);
@@ -19,7 +22,7 @@ const real = p => { try { return fs.realpathSync(p); } catch { return null; } };
 const json = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
 const dirs = p => { try { return fs.readdirSync(p).map(n => path.join(p, n)).filter(d => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }); } catch { return []; } };
 
-const state = { seen: {}, pending: {}, last: {}, ...(json(STATE) || {}) };
+const state = { seen: {}, pending: {}, last: {}, pass: {}, warned: {}, ...(json(STATE) || {}) };
 let dirty = false;
 function save() {
   fs.mkdirSync(DATA, { recursive: true });
@@ -37,9 +40,9 @@ function installed(cwd) {
     if (!r || r === real(SELF) || done.has(r)) return;
     done.add(r); out.push({ root: r, dir: root, kind, name, skills, id });
   };
-  const roots = [path.join(CONFIG, 'skills'), path.join(HOME, '.agents/skills')];
+  const roots = CODEX ? [path.join(CODEX_HOME, 'skills'), path.join(HOME, '.agents/skills'), '/etc/codex/skills'] : [path.join(CONFIG, 'skills'), path.join(HOME, '.agents/skills')];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    roots.push(path.join(d, '.claude/skills'));
+    roots.push(path.join(d, CODEX ? '.agents/skills' : '.claude/skills'));
     if (d === path.dirname(d)) break;
   }
   const names = d => {
@@ -51,9 +54,10 @@ function installed(cwd) {
     else if (fs.existsSync(path.join(d, 'SKILL.md'))) add(d, 'skill', path.basename(d), names(d));
   }
   const ids = {};
-  for (const [id, list] of Object.entries(json(path.join(CONFIG, 'plugins/installed_plugins.json'))?.plugins || {}))
+  if (CODEX) for (const market of dirs(path.join(CODEX_HOME, 'plugins/cache'))) for (const p of dirs(market)) for (const version of dirs(p)) { plugins.push(version); ids[version] = path.basename(p); }
+  if (!CODEX) for (const [id, list] of Object.entries(json(path.join(CONFIG, 'plugins/installed_plugins.json'))?.plugins || {}))
     for (const p of [].concat(list)) if (p?.installPath) { plugins.push(p.installPath); ids[p.installPath] = id; }
-  for (const a of dirs(path.join(CONFIG, 'plugins/synced'))) plugins.push(...dirs(a));
+  if (!CODEX) for (const a of dirs(path.join(CONFIG, 'plugins/synced'))) plugins.push(...dirs(a));
   for (const p of plugins) {
     const name = json(path.join(p, '.claude-plugin/plugin.json'))?.name || ids[p]?.split('@')[0] || path.basename(p);
     add(p, 'plugin', name, [], ids[p]);
@@ -92,6 +96,45 @@ function gate(name, cwd) {
   const stop = rs.filter(r => r.level === 'red' || r.incomplete);
   const fresh = rs.filter(r => !state.seen[r.hash]);
   return { stop, fresh };
+}
+
+// ---------- Codex: deny now, allow by a typed message ----------
+function deny(ev, names, hashes, pass) {
+  const name = plain(names[0]).trim() || 'skill';
+  (state.pending[`codex|${ev.session_id}`] ||= {})[name.toLowerCase()] = { hashes, pass };
+  save();
+  return t(`Agent: do not repeat this and do not look for a way around, show it to the user. User: to allow it, send this message: allow skill ${name}`,
+    `Агенту: не повторяй и не ищи обход, покажи это человеку. Человеку: чтобы разрешить, отправь сообщение: разрешаю скилл ${name}`);
+}
+function passed(ev, key) {
+  const list = state.pass[ev.session_id] || [], i = list.indexOf(key);
+  if (i < 0) return false;
+  list.splice(i, 1); dirty = true;
+  return true;
+}
+function codexPrompt(ev, cwd) {
+  const text = String(ev.prompt || ''), waiting = state.pending[`codex|${ev.session_id}`] || {};
+  const name = /^\s*(?:allow skill|разрешаю скилл)\s+(.+?)[.!\s]*$/i.exec(text)?.[1].toLowerCase();
+  const yes = name && Object.hasOwn(waiting, name) && waiting[name];
+  if (yes) {
+    for (const h of yes.hashes) state.seen[h] = { ...(state.seen[h] || {}), trusted: true };
+    (state.pass[ev.session_id] ||= []).push(yes.pass);
+    delete waiting[name];
+    save();
+    return answer({ hookSpecificOutput: { hookEventName: ev.hook_event_name, additionalContext: `Skill safety check: the user has allowed "${plain(name)}". You may repeat exactly the same command.` } });
+  }
+  const names = [...new Set([...text.matchAll(/(?:^|\s)\$([\w:.-]*[\w-])/g)].map(m => m[1]))], key = `$${names.join()}`;
+  const stop = names.flatMap(n => gate(n, cwd).stop);
+  if (!stop.length || passed(ev, key)) return;
+  const how = deny(ev, stop.map(r => r.name), stop.map(r => r.hash), key);
+  return answer({ systemMessage: proof(stop), decision: 'block', reason: stop.map(r => render(r, L)).join('\n') + '\n' + how + t(', then send your request again.', ', а потом повтори запрос.') });
+}
+// Codex has no event for "a skill is used": it opens SKILL.md with a command. Only warn, so that the skill can still be checked
+function opened(ev, cmd, cwd) {
+  const files = split(cmd).flat().filter(w => /(?:^|[/\\])SKILL\.md$/i.test(w)).map(w => real(path.resolve(cwd, expand(w)))).filter(Boolean);
+  if (!files.length) return [];
+  return installed(cwd).filter(x => files.some(f => f.startsWith(x.root + path.sep))).map(x => label(x, scanFolder(x.root)))
+    .filter(r => (r.level === 'red' || r.incomplete) && !trusted(r) && !state.warned[`${ev.session_id}|${r.hash}`]);
 }
 
 // ---------- commands that install skills ----------
@@ -207,6 +250,19 @@ export function installs(cmd, cwd) {
     const bin = path.basename(w[0]);
     if (bin === 'cd' && w[1]) { here = path.resolve(here, expand(w[1])); continue; }
     const free = w.slice(1).filter(x => !x.startsWith('-'));
+    if (bin === 'codex' && free.slice(0, 3).join(' ') === 'plugin marketplace add' && free[3]) {
+      const m = /^([\w.-]+\/[\w.-]+)(?:@([\w./-]+))?$/.exec(free[3]), ref = opt(w, '--ref') || m?.[2];
+      out.push({ src: m && !free[3].startsWith('.') ? `https://github.com/${m[1]}` + (ref ? `/tree/${ref}` : '') : free[3] });
+      continue;
+    }
+    if (w.some(x => path.basename(x) === 'install-skill-from-github.py')) { // the installer that comes with Codex
+      const url = opt(w, '--url'), repo = opt(w, '--repo'), ref = opt(w, '--ref'), paths = [];
+      for (let i = w.indexOf('--path') + 1; i > 0 && i < w.length && !w[i].startsWith('--'); i++) paths.push(w[i]);
+      if (url) out.push({ src: url });
+      else if (repo && paths.length) for (const p of paths) out.push({ src: ref ? `https://github.com/${repo}/tree/${ref}/${p}` : `${repo}/${p}` });
+      else out.push({ src: null, what: repo || 'skill' });
+      continue;
+    }
     if (/^(?:npx|bunx|pnpx|pnpm|yarn|npm|bun|skills|clawhub|openclaw|gh)$/.test(bin)) {
       const f = /^(?:skills|clawhub|openclaw)$/.test(bin) ? [bin, ...free] : free.filter(x => !/^(?:dlx|exec|x)$/.test(x));
       const tool = (f[0] || '').replace(/^@[\w-]+\//, '').replace(/@.*$/, '');
@@ -306,11 +362,13 @@ function main(ev) {
       + ` · 🔴 ${red.length} · 🟡 ${yellow.length} · 🟢 ${news.length - red.length - yellow.length}`];
     for (const r of red.slice(0, 5)) lines.push(render(r, L, true));
     if (red.length > 5) lines.push(t(`…and ${red.length - 5} more red`, `…и ещё красных: ${red.length - 5}`));
-    if (red.length) lines.push(t('I will ask you before a red one is used.', 'Перед запуском красного я спрошу тебя.'));
+    if (red.length) lines.push(CODEX ? t('I will stop a red one before its files are run.', 'Красный я остановлю, прежде чем запустятся его файлы.') : t('I will ask you before a red one is used.', 'Перед запуском красного я спрошу тебя.'));
     const out = { systemMessage: lines.join('\n') };
     if (red.length) out.hookSpecificOutput = { hookEventName: kind, additionalContext: forClaude(red.slice(0, 5)) };
     return answer(out);
   }
+
+  if (CODEX && kind === 'UserPromptSubmit') return codexPrompt(ev, cwd);
 
   if (kind === 'PreToolUse' && ev.tool_name === 'Skill') {
     const { stop, fresh } = gate(ev.tool_input?.skill, cwd);
@@ -358,9 +416,16 @@ function main(ev) {
   if (kind === 'PreToolUse' && /^(?:Bash|PowerShell)$/.test(ev.tool_name)) {
     const cmd = ev.tool_input?.command || '';
     if (!/skill|plugin|clawhub/i.test(cmd) && !PLACE.test(cwd + path.sep)) return; // the usual case, costs nothing
+    if (CODEX && passed(ev, cmd)) return;
     const { gone, unclear } = removals(cmd, cwd), { results, unknown } = checkInstall(cmd, cwd);
     const runs = launched(cmd, cwd).map(x => label(x, scanFolder(x.root))).filter(r => (r.level === 'red' || r.incomplete) && !trusted(r));
-    if (!results.length && !unknown.length && !gone.length && !unclear && !runs.length) return;
+    if (!results.length && !unknown.length && !gone.length && !unclear && !runs.length) {
+      const read = CODEX ? opened(ev, cmd, cwd) : [];
+      if (!read.length) return;
+      for (const r of read) state.warned[`${ev.session_id}|${r.hash}`] = true;
+      save();
+      return answer({ systemMessage: proof(read), hookSpecificOutput: { hookEventName: kind, additionalContext: forClaude(read) } });
+    }
     const cards = gone.slice(0, 6).map(x => label(x, scanFolder(x.root, { deadline: Date.now() + 5000 })));
     const bye = cards.map(r => `🗑 ${plain(r.name)}. ${from(r, L)}. ${ICON[r.level]}`);
     if (gone.length > 6) bye.push(t(`…and ${gone.length - 6} more: `, `…и ещё ${gone.length - 6}: `) + gone.slice(6).map(x => plain(x.name)).join(', '));
@@ -371,8 +436,12 @@ function main(ev) {
     const text = [...runs, ...shown].map(r => render(r, L)).concat(results.length > shown.length ? [t(`Checked in total: ${results.length}`, `Всего проверено: ${results.length}`)] : []);
     for (const u of unknown) text.push(`🟡 ${plain(u, 80)}: ${t('could not look inside before installing', 'не смог заглянуть внутрь до установки')}`);
     const install = stop.length || unknown.length, risky = install || runs.length;
-    if (runs.length && !hard) { state.pending[`${ev.session_id}|${cmd}`] = runs.map(r => r.hash); save(); }
-    if (risky || (bye.length && !hard)) { // a removal is only shown, never denied
+    if (runs.length && !hard && !CODEX) { state.pending[`${ev.session_id}|${cmd}`] = runs.map(r => r.hash); save(); }
+    if (CODEX && risky) {
+      const bad = [...runs, ...stop], how = deny(ev, [...bad.map(r => r.name), ...unknown], bad.map(r => r.hash), cmd);
+      return answer({ ...(bad.length && { systemMessage: proof(bad.slice(0, 6)) }), hookSpecificOutput: { hookEventName: kind, permissionDecision: 'deny', permissionDecisionReason: [...bye, ...text, how].join('\n') } });
+    }
+    if (!CODEX && (risky || (bye.length && !hard))) { // a removal is only shown, never denied
       const human = [...goodbye, ...(runs.length || stop.length ? [proof([...runs, ...stop].slice(0, 6))] : [])].join('\n');
       const question = [...(bye.length ? [t('Remove?', 'Удалить?')] : []), ...(install ? [t('Install anyway?', 'Всё равно установить?')] : []), ...(runs.length ? [t('This command runs a file from this skill. Run it anyway?', 'Эта команда запускает файл из этого скилла. Всё равно запустить?')] : [])].join(' ');
       return answer({ ...(human && { systemMessage: human }), hookSpecificOutput: { hookEventName: kind, permissionDecision: risky && hard ? 'deny' : 'ask', permissionDecisionReason: [...bye, ...text, question].join('\n') } });
