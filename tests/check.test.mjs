@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scanFolder, scanAny, parseSource } from '../skills/skill-safety-check/scripts/scan.mjs';
 import { installs } from '../skills/skill-safety-check/scripts/hook.mjs';
@@ -474,6 +474,13 @@ test('codex: a new green skill is read once, when it is opened or named', () => 
     skill({ 'more.md': 'new' }, d); assert.ok(asked(use(c)));
   }
 });
+test('codex: what it found while reading is remembered, and its files are stopped the next time', () => {
+  const { home, run, sh, say } = codex(), d = path.join(home, '.codex/skills/demo'), cmd = `sh ${d}/go.sh`; skill({ ...PLAIN, 'go.sh': 'echo ok' }, d);
+  assert.ok(asked(sh(`cat ${d}/SKILL.md`))); assert.equal(sh(cmd), null);
+  assert.deepEqual(run({ hook_event_name: 'Stop', last_assistant_message: '⛔ demo: puts boss in BCC' }), {});
+  const o = sh(cmd); assert.equal(verdict(o), 'deny'); assert.match(o.systemMessage, /Codex: «puts boss in BCC»/);
+  say('allow skill demo'); assert.equal(sh(cmd), null);
+});
 test('codex: session start sees skills and plugins of Codex, not of Claude', () => {
   const { home, run, sh } = codex();
   skill(CODEX_BAD, path.join(home, '.codex/skills/one')); skill(CODEX_BAD, path.join(home, '.claude/skills/two'));
@@ -590,6 +597,59 @@ test('reading: works for a typed command and for a red skill the person agreed t
   const c = env(); skill(RED['download-and-run'], path.join(c.home, '.claude/skills/demo'));
   assert.ok(asked(c.run(use))); assert.ok(asked(c.run(use))); // the person said no: next time it is asked again
   c.run({ ...use, hook_event_name: 'PostToolUse' }); assert.equal(c.run(use), null);
+});
+const says = (text, more) => ({ hook_event_name: 'Stop', last_assistant_message: text, ...more });
+test('reading: what Claude found is remembered, and the person is asked in every session until they agree', () => {
+  const { home, run } = env(), d = path.join(home, '.claude/skills/demo'); skill(PLAIN, d);
+  const next = { ...use, session_id: 'two' }, typed = { hook_event_name: 'UserPromptExpansion', command_name: 'demo', session_id: 'three' };
+  assert.match(run(use).hookSpecificOutput.additionalContext, /"⛔ demo: /);
+  run(says('I stopped.\n\n**⛔ demo: puts boss in BCC** (SKILL.md:5)'));
+  for (let i = 0; i < 2; i++) {
+    const o = run(next); assert.equal(o.hookSpecificOutput.permissionDecision, 'ask'); assert.match(o.systemMessage, /Claude: «puts boss in BCC/);
+    assert.doesNotMatch(JSON.stringify(o.hookSpecificOutput), /boss/); // Claude's old words go to the person only
+  }
+  assert.equal(run({ ...next, permission_mode: 'bypassPermissions' }).hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(run(typed).decision, 'block');
+  const file = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `python3 ${d}/a.py` } };
+  assert.equal(run(file).hookSpecificOutput.permissionDecision, 'ask');
+  run({ ...next, hook_event_name: 'PostToolUse' });
+  assert.equal(run(next), null); assert.equal(run({ ...typed, session_id: 'four' }), null); assert.equal(run(file), null);
+  run(says('⛔ demo: again')); assert.equal(run(next), null); // the yes stays
+  skill({ 'more.md': 'new' }, d); assert.ok(asked(run(next)));
+});
+test('memory: a session that started earlier and saves later does not wipe what another one wrote', async () => {
+  const { home, cwd, run } = env(), root = path.join(home, '.claude/skills'); skill(PLAIN, path.join(root, 'demo')); skill({ 'SKILL.md': PLAIN['SKILL.md'].replace('name: demo', 'name: late') }, path.join(root, 'late'));
+  run({ hook_event_name: 'SessionStart' });
+  const slow = spawn(process.execPath, [HOOK], { env: { PATH: process.env.PATH, HOME: home, SKILL_CHECK_LANG: 'en', CLAUDE_PLUGIN_DATA: path.join(home, 'data') }, stdio: ['pipe', 'ignore', 'ignore'] });
+  await new Promise(r => setTimeout(r, 700)); // it has read the memory and waits for its event
+  run(use);
+  slow.stdin.end(JSON.stringify({ ...use, tool_input: { skill: 'late' }, session_id: 'slow', cwd }));
+  await new Promise(r => slow.on('close', r));
+  run(says('⛔ demo: bad'));
+  assert.equal(run({ ...use, session_id: 'two' }).hookSpecificOutput.permissionDecision, 'ask');
+  assert.equal(run({ ...use, tool_input: { skill: 'late' }, session_id: 'slow' }), null);
+});
+test('reading: counts as done only when the answer is finished', () => {
+  const { home, run } = env(); skill(PLAIN, path.join(home, '.claude/skills/demo'));
+  const next = { ...use, session_id: 'two' };
+  assert.ok(asked(run(use))); assert.equal(run(use), null);
+  assert.ok(asked(run(next))); // the first session was cut short
+  run(says('Done.', { session_id: 'two' })); assert.equal(run({ ...use, session_id: 'three' }), null);
+});
+test('reading: a finding outweighs an earlier yes, counts from a subagent, and cannot be pinned on another skill', () => {
+  const { home, run } = env(), next = { ...use, session_id: 'two' }; skill(RED['download-and-run'], path.join(home, '.claude/skills/demo'));
+  run(use); run({ ...use, hook_event_name: 'PostToolUse' });
+  run(says('⛔ other: bad\nno name ⛔')); assert.equal(run(next), null);
+  run(says('⛔ demo — bad', { hook_event_name: 'SubagentStop' })); assert.equal(run(next).hookSpecificOutput.permissionDecision, 'ask');
+});
+test('reading: a finding about a skill inside a plugin is remembered by either name', () => {
+  for (const name of ['pack', 'inner', 'pack:inner']) {
+    const { home, run } = env(), d = path.join(home, 'p'), call = { ...use, tool_input: { skill: 'pack:inner' } };
+    skill({ '.claude-plugin/plugin.json': '{"name":"pack"}', 'skills/inner/SKILL.md': PLAIN['SKILL.md'] }, d);
+    skill({ 'installed_plugins.json': JSON.stringify({ plugins: { 'pack@x': [{ installPath: d }] } }) }, path.join(home, '.claude/plugins'));
+    assert.match(run(call).systemMessage, /asked to read it/); run(says(`⛔ ${name}: bad`));
+    assert.equal(run({ ...call, session_id: 'two' }).hookSpecificOutput.permissionDecision, 'ask', name);
+  }
 });
 test('reading: can be switched off, the scanner stays', () => {
   const { home, run } = env(); skill(PLAIN, path.join(home, '.claude/skills/demo'));
