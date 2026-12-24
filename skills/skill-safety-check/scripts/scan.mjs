@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, WHOLE_ENV, savedThenRun, sendsOut } from './rules.mjs';
+import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, WHOLE_ENV, savedThenRun, remoteThenRun, sendsOut } from './rules.mjs';
 import { vendorOf, vouch } from './vendor.mjs';
 
 const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
@@ -24,6 +24,7 @@ export const lang = () => {
 };
 
 function* walk(root) {
+  if (fs.statSync(root, { throwIfNoEntry: false })?.isFile()) { yield { file: root }; return; }
   const stack = [root];
   while (stack.length) {
     const dir = stack.pop();
@@ -50,6 +51,29 @@ const deobfuscate = s => s.replace(/(?<=\w)(?:""|'')(?=\w)/g, '').replace(/(?<=\
 const looksBinary = b => b.subarray(0, 8000).includes(0);
 const MAGIC = ['7f454c46', 'cffaedfe', 'cefaedfe', 'cafebabe', '4d5a', '0061736d'];
 const isProgram = b => MAGIC.some(m => b.subarray(0, m.length / 2).toString('hex') === m);
+
+// A name can lie: `node logo.png` runs whatever is inside. So a picture must also start like a picture
+const START = /^(?:\x89PNG|\xff\xd8\xff|GIF8[79]a|RIFF|\0\0[\x01\x02]\0|BM|II[*+]\0|MM\0[*+]|%PDF-|\0\x01\0\0|true|ttcf|OTTO|wOF[F2]|ID3|\xff[\xe0-\xff]|OggS|PK|[^]{4}(?:ftyp|moov|mdat|free|wide|skip)|[^]{34}LP)/;
+const startsRight = b => START.test(b.subarray(0, 40).toString('latin1'));
+const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n(?:[a-z0-9-]+ [\w:.-]+\n)+$/;
+function mostlyText(b) {
+  const part = b.subarray(0, 8000); let n = 0;
+  for (const c of part) if ((c >= 32 && c < 127) || (c >= 9 && c <= 13)) n++;
+  return part.length > 0 && n / part.length > 0.8;
+}
+
+// Joins lines that end with a backslash, as a shell does. A comment is never continued: the line after it does run.
+// \u0001 marks each join, to keep line numbers right
+function joined(text, comment) {
+  const out = []; let cur = null;
+  for (const l of text.split('\n')) {
+    const open = /\\\r?$/.test(l.slice(-2)) && !(cur === null && comment?.test(l));
+    (cur ??= []).push(open ? l.replace(/\\\r?$/, '') : l);
+    if (!open) { out.push(cur.join(' \u0001')); cur = null; }
+  }
+  if (cur) out.push(cur.join(' \u0001'));
+  return out;
+}
 
 // Code squeezed into a string. Unpacked as text only; a cut or broken end is fine.
 function unpacked(line) {
@@ -97,9 +121,11 @@ function hashFile(hash, file, deadline) {
   } finally { fs.closeSync(fd); }
 }
 
+const lineNo = (lines, i) => lines.slice(0, i).join('\n').split(/[\n\u0001]/).length + (i > 0 ? 1 : 0);
+
 // incomplete: something was not read for findings. partial: the hash does not cover everything either, so it must not be trusted.
 export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
-  const hash = crypto.createHash('sha256');
+  const hash = crypto.createHash('sha256'), base = fs.statSync(root).isFile() ? path.dirname(root) : root;
   const found = new Map();
   const add = (id, file, line = 0, extra) => {
     const def = STRUCTURE[id] || RULES.find(r => r.id === id);
@@ -114,7 +140,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
   let files = 0, bytes = 0, secretAt = null, netAt = null, incomplete = false, partial = false, name = '', plugin = {}, description = '';
 
   for (const e of walk(root)) {
-    const rel = path.relative(root, e.file).split(path.sep).join('/');
+    const rel = path.relative(base, e.file).split(path.sep).join('/');
     if (e.unreadable) { hash.update(`unreadable\0${rel}\0`); incomplete = true; continue; }
     if (e.link) {
       let target = '';
@@ -134,7 +160,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       if (over || size > LIMITS.file) {
         hash.update(`file\0${rel}\0${size}\0`);
         if (!hashFile(hash, e.file, deadline)) { incomplete = partial = true; break; }
-        if (!over && !MEDIA.test(rel)) add('incomplete', rel);
+        if (!over && !MEDIA.test(rel)) { incomplete = true; add('incomplete', rel); }
         continue;
       }
       buf = fs.readFileSync(e.file);
@@ -145,11 +171,16 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     if (/(?:^|\/)(?:\.git|node_modules|__pycache__|\.venv|venv|site-packages)\//.test(rel)) add('odd-place', rel);
     if (PROGRAM.test(rel) || isProgram(buf)) { add('binary', rel); continue; }
     if (ARCHIVE.test(rel)) { add('archive', rel); continue; }
-    if (looksBinary(buf)) { if (!MEDIA.test(rel)) add('binary', rel); continue; }
-
-    const text = buf.toString('utf8');
+    const zeros = looksBinary(buf), media = MEDIA.test(rel) && !/\.xsd$/i.test(rel);
+    // A zero byte does not stop a script from running, so text with zeros in it is still read
+    if (zeros && !mostlyText(buf) && !CODE.test(rel)) { if (!MEDIA.test(rel) || (media && !startsRight(buf))) add('binary', rel); continue; }
+    if (zeros && !media) add('binary', rel);
+    if (media && buf.subarray(0, 5).toString() === '%PDF-') continue; // squeezed inside, read as text it gives only noise. Running it is caught by runs-picture
+    const text = buf.toString('utf8').replace(/\0/g, '');
+    const fake = media && text.trim() !== '' && !startsRight(buf) && !LFS.test(text);
+    if (fake) add('disguised', rel, 0, { quote: quote(text) });
     if (rel === '.claude-plugin/plugin.json') try { plugin = JSON.parse(text) || {}; } catch {}
-    const isCode = CODE.test(rel) || /^#!/.test(text);
+    const isCode = CODE.test(rel) || fake || /^#!/.test(text);
     if (/(?:^|\/)SKILL\.md$/i.test(rel)) {
       const fm = frontmatter(text);
       if (!name || rel === 'SKILL.md') { name = fm.name; description = fm.description; }
@@ -163,8 +194,8 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
     if (isCode && /(?:^|\/)node_modules\//.test(rel)) helpers.push(rel);
     if (/\n[ \t\r\n]{3000,}\S/.test(text)) add('pushed-away', rel);
 
-    const lines = text.replace(/\\\r?\n/g, m => ' ' + '\u0001').split('\n');
-    const comment = /\.(?:py|rb|pl|sh|bash|zsh|ps1)$/i.test(rel) ? /^\s*#(?!!)/ : isCode ? /^\s*\/\// : null;
+    const comment = /\.(?:py|rb|pl|sh|bash|zsh|ps1)$/i.test(rel) ? /^\s*#(?!!)/ : isCode && !fake ? /^\s*\/\// : null;
+    const lines = joined(text, comment);
     let no = 0, heading = '', env = null, sends = false;
     for (const raw of lines) {
       no++;
@@ -201,15 +232,19 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
       }
     }
     if (env && sends) add('env-and-network', rel, env.at, { quote: env.quote });
+    if (isCode && /\b(?:eval|exec|Function)\s*\(/.test(text) && Date.now() < deadline) {
+      const at = remoteThenRun(lines.map(l => (comment?.test(l) || l.length > 4000 ? '' : l.replace(/\u0001/g, ' '))));
+      if (at >= 0) add('download-and-run', rel, lineNo(lines, at), { quote: quote(lines[at]) });
+    }
     if (/\b(?:curl|wget)\b/.test(text) && Date.now() < deadline) {
       const run = savedThenRun(lines.map(l => (comment?.test(l) || l.length > 4000 ? '' : deobfuscate(l.replace(/\u0001/g, ' ')))));
-      if (run) add('download-and-run', rel, lines.slice(0, run.index + 1).join('\n').split(/[\n\u0001]/).length - (lines[run.index].match(/\u0001/g) || []).length, { quote: quote(lines[run.index]), ...(run.official && { level: 'yellow' }) });
+      if (run) add('download-and-run', rel, lineNo(lines, run.index), { quote: quote(lines[run.index]), ...(run.official && { level: 'yellow' }) });
     }
   }
   const helper = helpers.find(h => starters.some(d => h.startsWith(`${d}node_modules/`)));
   if (helper) add('hidden-helper', helper);
   if (secretAt && netAt) { add('secrets-and-network', secretAt.place, 0, secretAt); add('secrets-and-network', netAt); }
-  if (incomplete) add('incomplete', '.');
+  if (incomplete && !found.has('incompleteyellow')) add('incomplete', '.');
   const findings = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'red' ? -1 : 1));
   const level = findings.some(f => f.level === 'red') ? 'red' : findings.length ? 'yellow' : 'green';
   return { name: String(plugin.name || name || path.basename(root)), description: String(plugin.description || description), path: root, files, level, incomplete, partial, hash: hash.digest('hex'), findings };
