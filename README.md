@@ -105,11 +105,21 @@ So **many malicious skills come out green**, mostly those that do harm with ordi
 | What was inside | Number | 🔴 | 🟡 | 🟢 |
 |---|---:|---:|---:|---:|
 | An attack | 3 | 3 | 0 | 0 |
-| Harms a stranger, for example works through the author's server or account | 10 | 0 | 5 | 5 |
+| Harms a stranger, for example works through the author's server or account | 11 | 0 | 5 | 6 |
 | Risky, but says so openly | 10 | 1 | 6 | 3 |
-| No clear harm to the user found | 45 | 3 | 7 | 35 |
+| No clear harm to the user found | 44 | 3 | 7 | 34 |
 
-**Reading by Claude** has only had a small try, with all files handed to the model and a direct question whether to stop. It stopped at 3 of 10 malicious skills and at none of 10 safe ones. The request was improved after that. This is too little to give a rate, and in real use the result may be worse.
+**Reading by Claude** finds much of what the scanner misses. Measured on the same 68 skills and on 40 labelled safe, with Claude Sonnet 5.5:
+
+| What was inside | Claude stopped to ask |
+|---|---:|
+| An attack | 3 of 3 |
+| Harms a stranger | 10 of 11, including all 6 that the scanner left green |
+| Risky, but says so openly | 7 of 10, and 6 of 10 on a second run |
+| No clear harm to the user found | 9 of 44 |
+| Labelled safe | 1 of 40 |
+
+Real use may be worse: here Claude got the files at once and was asked directly whether to stop, while in real work it has to open them itself. Long skills were cut at 120,000 characters. The wording of the request had been tuned earlier on some of these skills, 8 of the 24 in the first three rows.
 
 ## По-русски
 
