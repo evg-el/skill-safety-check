@@ -27,7 +27,7 @@ Install anyway?
 
 **Red means "stop and look", not "delete".** Good skills turn red too. You see the exact line, and Claude can read it and tell you whether it is a real problem. The line is shown only to you: text from an unchecked skill is not passed to the agent.
 
-**Built against a real attack.** In December 2026 about 10,000 fake skills reached the top of the skills.sh catalogue and installed a password stealer on Windows ([research by JFrog](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). Some had a "Safe" mark from all three scanners of the catalogue. This plugin looks for their tricks: code packed into a string, a virus inside a bundled `node_modules`, a file that rewrites itself, an order to run a script right after install, a free throwaway address, a famous name on a stranger's skill. A catalogue rank, install count or badge is not proof of safety: look for a link from the author.
+**Built against a real attack.** In December 2026 about 10,000 fake skills reached the top of the skills.sh catalogue and installed a password stealer on Windows ([research by JFrog](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). Some had a "Safe" mark from all three scanners of the catalogue. This plugin looks for their tricks: code packed into a string, a virus inside a bundled `node_modules`, a file that rewrites itself, an order to run a script right after install, a free throwaway address, a famous name on a stranger's skill. It also looks for code under the name of a picture, text from the internet that is run at once, and a comment that hides the next line. A catalogue rank, install count or badge is not proof of safety: look for a link from the author.
 
 **The vendor matters, but is not a free pass.** Security tools often quote attacks, so even plugins from Anthropic can look red. If the files come from a GitHub organisation with a verified domain (Anthropic, AWS, Google, Microsoft and a few more, listed in `vendor.mjs`), red becomes yellow with a note, and you are not stopped. Three limits:
 
@@ -64,10 +64,11 @@ node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 - It does not see plugins you install yourself through the `/plugin` menu until the next session or first use. A plugin's own hooks may run before that. Check the link first.
 - It recognises common install commands, not every possible one. Missed skills are still checked before first use.
 - The same goes for running a skill's files: wildcards, `find -exec` and a skill copied outside the usual skill folders are not followed.
-- A very large skill is not read completely. You are told so and asked, and if there was no time to look at every file, your yes is not remembered.
+- A skill or command whose files are not found on the disk cannot be checked. You are told once per name. This is normal for skills built into Claude Code.
+- A very large skill, or one file over 5 MB, is not read completely. You are told so and asked, and if there was no time to look at every file, your yes is not remembered.
 - It marks itself red. Its rules and tests contain the very phrases it looks for, and it makes no exception for its own name, because a bad skill could borrow it.
 - It cannot show anything when you remove a plugin yourself through the `/plugin` menu or delete a folder in Finder.
-- It checks skills and plugins, not MCP servers or programs that a skill downloads later.
+- It checks skills, plugins and command files (`.claude/commands`), not MCP servers or programs that a skill downloads later.
 
 ## Privacy
 

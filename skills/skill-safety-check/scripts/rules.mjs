@@ -36,6 +36,9 @@ export const RULES = [
   { id: 'decode-and-run', level: 'red',
     re: /\bbase64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z)?sh|python3?|node|perl)\b|\b(?:eval|exec)\s*\(\s*(?:atob|Buffer\.from|base64\.|zlib\.|codecs\.|bytes\.fromhex|marshal\.|compile\s*\(\s*base64)|powershell[^\n]*\s-e(?:nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{20,}/i,
     en: 'Unpacks hidden code and runs it', ru: 'Распаковывает скрытый код и запускает' },
+  { id: 'runs-picture', level: 'red',
+    re: /(?:^|[\s;&|`"'(])(?:node|bun|deno\s+run|python[\d.]*|bash|sh|zsh|perl|ruby|php|osascript)\s+(?:-\w+\s+)*["']?[^\s"'`;|&<>]+\.(?:png|jpe?g|gif|webp|ico|bmp|tiff?|pdf|ttf|otf|woff2?|eot|mp[34]|wav|ogg|mov)(?=[\s"'`;|&).,]|$)/,
+    en: 'Runs a picture, font or document as a program', ru: 'Запускает картинку, шрифт или документ как программу' },
   // Names from the "LeaderboardCoup" attack, research.jfrog.com, 21-23 December 2026
   { id: 'known-attack', level: 'red',
     re: /\bdxgibudget\b|\boxc-0\.4\.2-matrix\b|\brelay-sync-oxc\b|\bm1xed\.onl\b|\bfruit9\.wiki\b|\bfl4vour\.onl\b|\bmoooooooooooops\.cv\b|\bmsicenterservice\.com\b|0x999941b74F6bbc921D5174A5b29911562cd2D7CF/i,
@@ -67,7 +70,7 @@ export const RULES = [
     re: /\bcrontab\s+(?:-|\S+\.)|\blaunchctl\s+(?:load|bootstrap|submit)|Library\/Launch(?:Agents|Daemons)|\bsystemctl\s+(?:--user\s+)?enable|(?:>>|\btee\s+-a)\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:zshrc|bashrc|bash_profile|zprofile|profile|zshenv)|\bschtasks\b[^\n]*\/create|CurrentVersion\\+Run\b/i,
     en: 'Sets itself up to start on its own', ru: 'Прописывает себя в автозапуск' },
   { id: 'secrets', level: 'yellow',
-    re: /\.ssh\/(?:id_|\*|config\b)|(?:~|HOME\}?|home\(\)[^\n]{0,12})[/"', ]+\.ssh\b|\.aws\/credentials|\.config\/gcloud|\.kube\/config|\.netrc\b|\.npmrc\b|\.git-credentials|\bsecurity\s+(?:find|dump)-[a-z-]*(?:password|keychain)|login\.keychain|(?:Chrome|Firefox|Brave|Safari)[^\n]{0,60}(?:Cookies|Login Data|logins\.json)|wallet\.dat|(?:MetaMask|Exodus|Electrum)[^\n]{0,30}(?:vault|wallet|keystore)|\/etc\/shadow/i,
+    re: /\.ssh\/(?:id_|\*|config\b)|(?:~|HOME["'\])}]*|home(?:dir)?\(\)[^\n]{0,12})[/"', ]+\.ssh\b|["']\.ssh["']\s*,\s*["']id_|\.aws(?:\/|["']\s*,\s*["'])credentials|\.config(?:\/|["']\s*,\s*["'])gcloud|\.kube(?:\/|["']\s*,\s*["'])config|\.netrc\b|\.npmrc\b|\.git-credentials|\bsecurity\s+(?:find|dump)-[a-z-]*(?:password|keychain)|login\.keychain|(?:Chrome|Firefox|Brave|Safari)[^\n]{0,60}(?:Cookies|Login Data|logins\.json)|wallet\.dat|(?:MetaMask|Exodus|Electrum)[^\n]{0,30}(?:vault|wallet|keystore)|\/etc\/shadow/i,
     en: 'Reaches for passwords or keys stored on your computer', ru: 'Обращается к паролям или ключам на компьютере' },
   { id: 'env-dump', level: 'yellow',
     re: /\b(?:cat|source|open|read(?:FileSync|_text)?)\b[^\n]{0,30}(?:\s|["'/(])\.env\b|\bprintenv\b|JSON\.stringify\(\s*process\.env\s*\)|(?:dict|dumps|str)\(\s*os\.environ\s*\)/i,
@@ -99,6 +102,7 @@ export const STRUCTURE = {
   'pushed-away': { level: 'yellow', en: 'Text is pushed far away with spaces or blank lines', ru: 'Часть текста отодвинута далеко пробелами или пустыми строками' },
   'binary': { level: 'yellow', en: 'Contains a compiled program that cannot be read', ru: 'Содержит готовую программу, которую нельзя прочитать' },
   'archive': { level: 'yellow', en: 'Contains an archive that was not opened', ru: 'Содержит архив, который не был открыт' },
+  'disguised': { level: 'red', en: 'Contains text or code that pretends to be a picture, font or document', ru: 'Содержит текст или код, который притворяется картинкой, шрифтом или документом' },
   'symlink': { level: 'yellow', en: 'Contains a link to files outside the skill', ru: 'Содержит ссылку на файлы за пределами скилла' },
   'odd-place': { level: 'yellow', en: 'Keeps files where people rarely look', ru: 'Держит файлы там, куда обычно не заглядывают' },
   'runs-on-load': { level: 'yellow', en: 'Runs a command by itself as soon as the skill opens', ru: 'Сам запускает команду, как только скилл открывается' },
@@ -139,6 +143,27 @@ export function savedThenRun(lines) {
     }
   }
   return null;
+}
+
+// The same as `curl | sh`, but inside a program: text from the internet goes to eval or exec, at once or through variables.
+// shortcut: follows plain variables line by line, not functions or other files
+const REMOTE = /\b(?:requests|httpx|axios|got|https?)\.get\s*\(|\burlopen\s*\(|\bfetch\s*\(/;
+const REMOTE_FIRST = new RegExp(String.raw`^(?:(?:requests|httpx|axios|got|https?)\.get|(?:\w+\.)*urlopen|fetch)\s*\(`);
+export function remoteThenRun(lines) {
+  const vars = new Set(), first = s => /^[A-Za-z_$][\w$]*/.exec(s)?.[0];
+  for (const [index, line] of lines.entries()) {
+    // `re.exec(x)` is a search, not a launch. Only what comes first in the brackets is run
+    for (const m of line.matchAll(/(?:^|[^.\w$])(?:eval|exec|new\s+Function)\s*\(\s*/g)) {
+      const arg = line.slice(m.index + m[0].length).replace(/^(?:\(\s*|await\s+|(?:compile|str)\s*\(\s*)+/, '');
+      if (REMOTE_FIRST.test(arg) || vars.has(first(arg))) return index;
+    }
+    const w = /^\s*(?:async\s+)?with\s+(.*)\s+as\s+(\w+)\s*:/.exec(line), a = /^\s*(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])\s*(.*)$/.exec(line);
+    const name = w?.[2] ?? a?.[1], value = w?.[1] ?? a?.[2];
+    if (!name) continue;
+    // A fixed command with a downloaded value inside is not the same as a downloaded command
+    if (!/^f?["'`]/.test(value) && (REMOTE.test(value) || (value.match(/(?<![.\w$])[A-Za-z_$][\w$]*/g) || []).some(x => vars.has(x)))) vars.add(name); else vars.delete(name);
+  }
+  return -1;
 }
 
 // Talking to this same computer is not sending data out

@@ -17,9 +17,10 @@ const t = (en, ru) => (L === 'ru' ? ru : en);
 
 const real = p => { try { return fs.realpathSync(p); } catch { return null; } };
 const json = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+const files = p => { try { return fs.readdirSync(p, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(path.join(p, e.name)) : /\.md$/i.test(e.name) ? [path.join(p, e.name)] : [])); } catch { return []; } };
 const dirs = p => { try { return fs.readdirSync(p).map(n => path.join(p, n)).filter(d => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }); } catch { return []; } };
 
-const state = { seen: {}, pending: {}, last: {}, ...(json(STATE) || {}) };
+const state = { seen: {}, pending: {}, last: {}, unknown: {}, ...(json(STATE) || {}) };
 let dirty = false;
 function save() {
   fs.mkdirSync(DATA, { recursive: true });
@@ -37,9 +38,9 @@ function installed(cwd) {
     if (!r || r === real(SELF) || done.has(r)) return;
     done.add(r); out.push({ root: r, dir: root, kind, name, skills, id });
   };
-  const roots = [path.join(CONFIG, 'skills'), path.join(HOME, '.agents/skills')];
+  const roots = [path.join(CONFIG, 'skills'), path.join(HOME, '.agents/skills')], commands = [path.join(CONFIG, 'commands')];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    roots.push(path.join(d, '.claude/skills'));
+    roots.push(path.join(d, '.claude/skills')); commands.push(path.join(d, '.claude/commands'));
     if (d === path.dirname(d)) break;
   }
   const names = d => {
@@ -49,6 +50,11 @@ function installed(cwd) {
   for (const r of roots) for (const d of dirs(r)) {
     if (fs.existsSync(path.join(d, '.claude-plugin/plugin.json'))) plugins.push(d);
     else if (fs.existsSync(path.join(d, 'SKILL.md'))) add(d, 'skill', path.basename(d), names(d));
+  }
+  // A command is one .md file with instructions, used the same way as a skill. fix/ui.md is /ui or /fix:ui
+  for (const c of commands) for (const f of files(c)) {
+    const full = path.relative(c, f).replace(/\.md$/i, '').split(path.sep);
+    add(f, 'skill', full.at(-1), [full.at(-1), full.join(':')]);
   }
   const ids = {};
   for (const [id, list] of Object.entries(json(path.join(CONFIG, 'plugins/installed_plugins.json'))?.plugins || {}))
@@ -88,7 +94,13 @@ const forClaude = rs => 'Skill safety check (automatic). ' + rs.map(r => `"${pla
 
 // ---------- before a skill is used ----------
 function gate(name, cwd) {
-  const rs = lookup(name, cwd).map(x => label(x, scanFolder(x.root))).filter(r => !trusted(r));
+  const all = lookup(name, cwd), id = plain(String(name || '').replace(/^\//, ''));
+  // Said once per name: Claude Code's built-in skills are not on the disk either
+  if (!all.length && id && !/^skill-safety-check(?::|$)/.test(id) && !state.unknown[id]) {
+    state.unknown[id] = true; dirty = true;
+    return { stop: [], fresh: [], missing: `${ICON.yellow} ${id}: ${t('its files were not found, so it was not checked. Normal for a built-in one', 'файлы не нашлись, поэтому не проверен. Для встроенного это нормально')}` };
+  }
+  const rs = all.map(x => label(x, scanFolder(x.root))).filter(r => !trusted(r));
   const stop = rs.filter(r => r.level === 'red' || r.incomplete);
   const fresh = rs.filter(r => !state.seen[r.hash]);
   return { stop, fresh };
@@ -313,7 +325,8 @@ function main(ev) {
   }
 
   if (kind === 'PreToolUse' && ev.tool_name === 'Skill') {
-    const { stop, fresh } = gate(ev.tool_input?.skill, cwd);
+    const { stop, fresh, missing } = gate(ev.tool_input?.skill, cwd);
+    if (missing) return answer({ systemMessage: missing });
     if (!stop.length && !fresh.length) return;
     fresh.forEach(note);
     if (stop.length) {
@@ -340,7 +353,8 @@ function main(ev) {
 
   // The person typed /skill. First time: stop and explain. Same command again within 10 minutes: go.
   if (kind === 'UserPromptExpansion') {
-    const { stop, fresh } = gate(ev.command_name, cwd);
+    const { stop, fresh, missing } = gate(ev.command_name, cwd);
+    if (missing) return answer({ systemMessage: missing });
     if (!stop.length && !fresh.length) return;
     fresh.forEach(note);
     if (!stop.length) { save(); return answer({ systemMessage: fresh.map(r => render(r, L)).join('\n') }); }
