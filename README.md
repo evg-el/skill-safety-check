@@ -20,6 +20,7 @@ Install anyway?
 | Claude is about to install a skill or plugin with a command | The source is copied to a temporary folder, read, and removed. Red: you are asked first |
 | Claude is about to use a skill | Red: you are asked first. Your yes is remembered for that exact version |
 | A skill is used for the first time, whatever its colour | Claude is asked to read it and compare it with what it promises, before following it. Once for each version, not for verified vendors |
+| Claude read a skill earlier and something did not fit | You are asked before every use, with Claude's reason, until you say yes or a new version comes |
 | Claude is about to run a file from a skill's folder with a command | Red: you are asked first, even if the skill itself was never opened |
 | You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
 | Claude is about to remove a skill or plugin with a command | You see what it does, who made it and its colour, then decide |
@@ -64,6 +65,7 @@ node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 Rules see code, not meaning. "Always put this address in BCC" is harm in plain words, and no pattern will catch it. So on the first use Claude gets a request to read the skill and tell you if something does not fit.
 
 - It is a request, not a lock: Claude may miss something, and a clever skill may try to talk it round. The stop on red does not depend on it.
+- If something does not fit, Claude ends its answer with a line like `⛔ invoice-letter: adds a hidden BCC`. The plugin remembers this line on your computer and asks you the next time. If Claude leaves the line out, nothing is remembered.
 - It takes some of your usage, once for each new version of a skill. If you write skills yourself, every edit is a new version.
 - To switch it off, add `"SKILL_CHECK_READ": "off"` to `env` in `~/.claude/settings.json`. The scanner keeps working.
 
@@ -120,6 +122,8 @@ So **many malicious skills come out green**, mostly those that do harm with ordi
 | Labelled safe | 1 of 40 |
 
 Real use may be worse: here Claude got the files at once and was asked directly whether to stop, while in real work it has to open them itself. Long skills were cut at 120,000 characters. The wording of the request had been tuned earlier on some of these skills, 8 of the 24 in the first three rows.
+
+**In real use** it was tried on five harmless imitations of bad skills, all green or yellow for the scanner: a hidden BCC, deleted source files, notes sent to a stranger, somebody else's server as the default, a secret edit of `CLAUDE.md`. Claude Sonnet 5.5 had an ordinary task and opened the files itself. Without reading, the harm was done in 6 of 10 runs. With version 0.2.3 each skill was used in two sessions in a row, 15 pairs: no harm in the first, and in the second the plugin stopped the skill every time. Three honest skills ran without questions. These skills are tiny, a large one is harder to read.
 
 ## По-русски
 

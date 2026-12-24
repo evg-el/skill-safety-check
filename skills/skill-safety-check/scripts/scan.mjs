@@ -337,7 +337,7 @@ export function render(r, l = lang(), quotes = false) {
   }
   if (quotes && r.level === 'red') out.push(about(r, l));
   for (const f of r.findings) {
-    out.push(`  ${ICON[f.level]} ${f[l]} (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})`);
+    out.push(`  ${ICON[f.level]} ${f[l]}${f.places.length ? ` (${f.places.slice(0, 3).map(p => plain(p, 80)).join(', ')}${f.count > 3 ? ', …' : ''})` : ''}`);
     if (quotes && f.level === 'red' && f.quote) out.push(quoted(f, l));
   }
   if (quotes && r.level === 'red') out.push(advice(r, l));
@@ -346,7 +346,7 @@ export function render(r, l = lang(), quotes = false) {
 export const from = (r, l) => (l === 'ru' ? 'Поставщик: ' : 'Vendor: ') + (r.vendor ? `${plain(r.vendor.name)} (${r.vendor.verified ? (l === 'ru' ? 'проверен' : 'verified') : (l === 'ru' ? 'не проверен' : 'not verified')})` : l === 'ru' ? 'неизвестен' : 'unknown');
 // The description is the skill's own text, so like quotes it is only for a person
 export const about = (r, l) => `  ${from(r, l)}\n  ${l === 'ru' ? 'Что делает, по его словам' : 'What it does, in its own words'}: ${r.description ? `«${quote(r.description)}»` : l === 'ru' ? 'не сказано' : 'not said'}`;
-export const quoted = (f, l) => `     ${l === 'ru' ? 'Строка' : 'Line'}: «${f.quote}»`;
+export const quoted = (f, l) => `     ${f.id === 'held' ? 'Claude' : l === 'ru' ? 'Строка' : 'Line'}: «${f.quote}»`;
 export const advice = (r, l) => {
   const strong = r.findings.some(f => ALWAYS_RED.has(f.id)), ask = l === 'ru' ? `«проверь скилл ${plain(r.name)}»` : `“check the skill ${plain(r.name)}”`;
   return '  ' + (l === 'ru' ? `${strong ? 'Похоже на настоящую атаку. Не ставь и не запускай его.' : 'Не удаляй сразу.'} Попроси Claude: ${ask}` : `${strong ? 'This looks like a real attack. Do not install or run it.' : 'Do not delete it yet.'} Ask Claude: ${ask}`);
