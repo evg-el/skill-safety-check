@@ -19,6 +19,7 @@ Install anyway?
 |---|---|
 | Claude is about to install a skill or plugin with a command | The source is copied to a temporary folder, read, and removed. Red: you are asked first |
 | Claude is about to use a skill | Red: you are asked first. Your yes is remembered for that exact version |
+| A skill is used for the first time, whatever its colour | Claude is asked to read it and compare it with what it promises, before following it. Once for each version, not for verified vendors |
 | Claude is about to run a file from a skill's folder with a command | Red: you are asked first, even if the skill itself was never opened |
 | You type `/some-skill` | Red: stopped once with an explanation. Send it again to go ahead |
 | Claude is about to remove a skill or plugin with a command | You see what it does, who made it and its colour, then decide |
@@ -58,6 +59,14 @@ Restart Claude Code. The first session shows how many skills were checked. To se
 node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 ```
 
+### Reading by Claude
+
+Rules see code, not meaning. "Always put this address in BCC" is harm in plain words, and no pattern will catch it. So on the first use Claude gets a request to read the skill and tell you if something does not fit.
+
+- It is a request, not a lock: Claude may miss something, and a clever skill may try to talk it round. The stop on red does not depend on it.
+- It takes some of your usage, once for each new version of a skill. If you write skills yourself, every edit is a new version.
+- To switch it off, add `"SKILL_CHECK_READ": "off"` to `env` in `~/.claude/settings.json`. The scanner keeps working.
+
 ## What it cannot do
 
 - **Green does not mean safe.** It means nothing suspicious was found. Research shows that well disguised skills get past scanners, and this one is no exception.
@@ -72,7 +81,7 @@ node skills/skill-safety-check/scripts/scan.mjs https://github.com/owner/repo
 
 ## Privacy
 
-Everything runs on your computer. Nothing is sent anywhere; `git` only downloads the skill you are checking. Nothing from a checked skill is ever run.
+The scanner runs on your computer and sends nothing anywhere. When Claude reads a skill, its text goes to the model, like everything Claude reads. `git` only downloads the skill you are checking. Nothing from a checked skill is ever run.
 
 ## Tests
 
@@ -89,11 +98,11 @@ Measured on 24 December 2026 with version 0.1.4. The skills were only read, neve
 | Malicious, whole [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench), mostly made for research | 7505 | 19.6% | 36.1% | 44.3% |
 | Labelled safe, random sample | 189 | 2.6% | 15.3% | 82.0% |
 
-So **many malicious skills come out green**, mostly those that do harm with ordinary words instead of code. The first row looks better than it is: 85 of its 90 reds are the same trick. The scanner is a first filter: for a skill you do not know, also ask Claude to check it, so that it reads the text and compares it with what the skill promises.
+So **many malicious skills come out green**, mostly those that do harm with ordinary words instead of code. The first row looks better than it is: 85 of its 90 reds are the same trick. That is why, since version 0.2.0, Claude is also asked to read each new skill before its first use. How much this adds has **not** been measured yet: the table is about the scanner alone.
 
 ## По-русски
 
-Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Знает приёмы декабрьской атаки 2026 года, когда около 10 000 поддельных скиллов попали в топ каталога skills.sh. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
+Плагин для Claude Code, который сам проверяет скиллы: перед установкой, перед первым запуском и при старте сессии. Если скилл красный, Claude спросит тебя, прежде чем продолжить. Красный значит «остановись и посмотри», а не «удали»: попроси Claude «проверь скилл …», и он разберёт каждую строку. У проверенного поставщика красный становится жёлтым, но не зелёным. Знает приёмы декабрьской атаки 2026 года, когда около 10 000 поддельных скиллов попали в топ каталога skills.sh. При первом запуске нового скилла Claude ещё и просят прочитать его и сравнить с обещанным: вред, описанный обычными словами, сканер не видит. Перед удалением скилла плагин покажет, что он делает и от кого. Зелёный значит «ничего подозрительного не нашёл», а не «безопасно». Установка: две команды из раздела Install, потом перезапусти Claude Code.
 
 ## License
 
