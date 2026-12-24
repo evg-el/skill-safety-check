@@ -85,20 +85,31 @@ The scanner runs on your computer and sends nothing anywhere. When Claude reads 
 
 ## Tests
 
-`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 113 skills and plugins found on one real computer: 73 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. The author also tried it on real malicious skills in a virtual machine. The automated tests use harmless imitations, including both waves of the December 2026 attack, rebuilt from its public description.
+`node --test`. With an earlier version, on 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 113 skills and plugins found on one real computer: 73 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. The author also tried it on real malicious skills in a virtual machine. The automated tests use harmless imitations, including both waves of the December 2026 attack, rebuilt from its public description.
 
 ### How much it catches
 
-Measured on 24 December 2026 with version 0.1.4. The skills were only read, never run.
+Measured on 24 December 2026 with version 0.2.2. The skills were only read, never run.
 
 | Skills | Number | 🔴 | 🟡 | 🟢 |
 |---|---:|---:|---:|---:|
-| Malicious, found in the wild ([MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench)) | 153 | 58.8% | 11.8% | 29.4% |
-| The same without one repeated trick (85 skills that all run an installer from one site) | 68 | 7.4% | 26.5% | 66.2% |
-| Malicious, whole [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench), mostly made for research | 7505 | 19.6% | 36.1% | 44.3% |
-| Labelled safe, random sample | 189 | 2.6% | 15.3% | 82.0% |
+| Malicious, found in the wild ([MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench)) | 153 | 60.1% | 11.8% | 28.1% |
+| The same without one repeated trick (85 skills that all run an installer from one site) | 68 | 10.3% | 26.5% | 63.2% |
+| Malicious, whole [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench), mostly made for research | 7505 | 19.6% | 36.5% | 43.9% |
+| Labelled safe, random sample, one per repository | 169 | 1.2% | 17.8% | 81.1% |
 
-So **many malicious skills come out green**, mostly those that do harm with ordinary words instead of code. The first row looks better than it is: 85 of its 90 reds are the same trick. That is why, since version 0.2.0, Claude is also asked to read each new skill before its first use. How much this adds has **not** been measured yet: the table is about the scanner alone.
+So **many malicious skills come out green**, mostly those that do harm with ordinary words instead of code. The first row looks better than it is: 85 of its 92 reds are the same trick. Two of the other seven are red because of rules written after reading these very skills. On the whole set the same rules added only three reds.
+
+**The labels are rough too.** Claude went through the 68 skills of the second row, the long ones only by their suspicious lines, and nobody has double-checked its decisions yet:
+
+| What was inside | Number | 🔴 | 🟡 | 🟢 |
+|---|---:|---:|---:|---:|
+| An attack | 3 | 3 | 0 | 0 |
+| Harms a stranger, for example works through the author's server or account | 10 | 0 | 5 | 5 |
+| Risky, but says so openly | 10 | 1 | 6 | 3 |
+| No clear harm to the user found | 45 | 3 | 7 | 35 |
+
+**Reading by Claude** has only had a small try, with all files handed to the model and a direct question whether to stop. It stopped at 3 of 10 malicious skills and at none of 10 safe ones. The request was improved after that. This is too little to give a rate, and in real use the result may be worse.
 
 ## По-русски
 
