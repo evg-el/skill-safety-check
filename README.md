@@ -76,7 +76,20 @@ Everything runs on your computer. Nothing is sent anywhere; `git` only downloads
 
 ## Tests
 
-`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 113 skills and plugins found on one real computer: 73 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. The author also tried it on real malicious skills in a virtual machine, but the detection rate has **not** been measured. The automated tests use harmless imitations, including both waves of the December 2026 attack, rebuilt from its public description.
+`node --test`. On 71 skills labelled safe in [MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench) (random sample): 60 green, 11 yellow, 0 red. On 113 skills and plugins found on one real computer: 73 green, 38 yellow, 2 red. Seven of the yellow ones would be red if not for their verified vendor. All nine were read by hand and were false alarms, so read the line before you delete anything. The author also tried it on real malicious skills in a virtual machine. The automated tests use harmless imitations, including both waves of the December 2026 attack, rebuilt from its public description.
+
+### How much it catches
+
+Measured on 24 December 2026 with version 0.1.4. The skills were only read, never run.
+
+| Skills | Number | 🔴 | 🟡 | 🟢 |
+|---|---:|---:|---:|---:|
+| Malicious, found in the wild ([MaliciousAgentSkillsBench](https://github.com/protectskills/MaliciousAgentSkillsBench)) | 153 | 58.8% | 11.8% | 29.4% |
+| The same without one repeated trick (85 skills that all run an installer from one site) | 68 | 7.4% | 26.5% | 66.2% |
+| Malicious, whole [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench), mostly made for research | 7505 | 19.6% | 36.1% | 44.3% |
+| Labelled safe, random sample | 189 | 2.6% | 15.3% | 82.0% |
+
+So **many malicious skills come out green**, mostly those that do harm with ordinary words instead of code. The first row looks better than it is: 85 of its 90 reds are the same trick. The scanner is a first filter: for a skill you do not know, also ask Claude to check it, so that it reads the text and compares it with what the skill promises.
 
 ## По-русски
 
