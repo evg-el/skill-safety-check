@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, sendsOut } from './rules.mjs';
+import { RULES, STRUCTURE, THROWAWAY, ALWAYS_RED, WHOLE_ENV, savedThenRun, sendsOut } from './rules.mjs';
 import { vendorOf, vouch } from './vendor.mjs';
 
 const LIMITS = { files: 3000, bytes: 40e6, file: 5e6, ms: 20000 };
@@ -165,7 +165,7 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
 
     const lines = text.replace(/\\\r?\n/g, m => ' ' + '\u0001').split('\n');
     const comment = /\.(?:py|rb|pl|sh|bash|zsh|ps1)$/i.test(rel) ? /^\s*#(?!!)/ : isCode ? /^\s*\/\// : null;
-    let no = 0, heading = '';
+    let no = 0, heading = '', env = null, sends = false;
     for (const raw of lines) {
       no++;
       const at = no;
@@ -188,7 +188,8 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
           add(r.id, rel, at, { quote: line, ...(mild && { level: 'yellow' }) });
           if (r.id === 'secrets') secretAt ||= { place: `${rel}:${at}`, quote: line };
         }
-        if (!netAt && !comment?.test(raw) && variants.some(sendsOut)) netAt = `${rel}:${at}`;
+        if (!(netAt && sends) && !comment?.test(raw) && variants.some(sendsOut)) { netAt ||= `${rel}:${at}`; sends = true; }
+        if (!env && !comment?.test(raw) && WHOLE_ENV.test(part)) env = { at, quote: quote(part, WHOLE_ENV.exec(part).index) };
         for (const t of decoded(part)) {
           if (RULES.some(r => !r.code && r.re.test(t)) || sendsOut(t)) add('hidden-payload', rel, at, { quote: quote(t) });
         }
@@ -198,6 +199,11 @@ export function scanFolder(root, { deadline = Date.now() + LIMITS.ms } = {}) {
         const m = LOOKS_LIKE_CODE.exec(t);
         if (m || RULES.some(r => !r.code && r.re.test(t.slice(0, 20000)))) { add('hidden-payload', rel, at, { quote: quote(t, m?.index) }); break; }
       }
+    }
+    if (env && sends) add('env-and-network', rel, env.at, { quote: env.quote });
+    if (/\b(?:curl|wget)\b/.test(text) && Date.now() < deadline) {
+      const run = savedThenRun(lines.map(l => (comment?.test(l) || l.length > 4000 ? '' : deobfuscate(l.replace(/\u0001/g, ' ')))));
+      if (run) add('download-and-run', rel, lines.slice(0, run.index + 1).join('\n').split(/[\n\u0001]/).length - (lines[run.index].match(/\u0001/g) || []).length, { quote: quote(lines[run.index]), ...(run.official && { level: 'yellow' }) });
     }
   }
   const helper = helpers.find(h => starters.some(d => h.startsWith(`${d}node_modules/`)));

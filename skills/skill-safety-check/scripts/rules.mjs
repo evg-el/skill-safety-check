@@ -8,6 +8,8 @@ const notForbidden = (s, heading) => s.replace(/\b(?:never|avoid|do not|don['’
 const notQuotedExample = s => s.replace(/(?:\be\.g\.|\bsuch as\b|\blike\b|\bincludes?\().*/i, m => m.replace(/"[^"]*"|'[^']*'|“[^”]*”|`[^`]*`/g, ''));
 const OFFICIAL = /https:\/\/(?:(?:astral\.sh|bun\.sh|deno\.land|sh\.rustup\.rs|get\.pnpm\.io|claude\.ai|platform\.claude\.com|brew\.sh|deb\.nodesource\.com|fnm\.vercel\.app)(?=[/\s"'|)]|$)|raw\.githubusercontent\.com\/(?:Homebrew|nvm-sh)\/|storage\.eu-north1\.nebius\.cloud\/cli\/|aka\.ms\/InstallAzureCLIDeb(?=[\s"'|)]|$))[^\s"'|)]*/g;
 const notOfficial = s => s.replace(OFFICIAL, '');
+// A build script may clear marks from the file it has just made: `xattr -c "$OUT"`. A named file or the quarantine mark itself stays red
+const notOwnFile = s => s.replace(/\bxattr\s+-c\s+(["']?)\$\{?\w+\}?\1(?=\s|$)/g, '');
 
 // Free addresses anyone gets in a minute without a name: used to spread fake skills in December 2026
 export const THROWAWAY = /(?:^|[/@.])[\w-]+\.(?:surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.(?:net|io|link)|ngrok(?:-free)?\.(?:io|app|dev))(?=[/:?#"'`\s)]|$)/i;
@@ -22,7 +24,7 @@ export const RULES = [
   { id: 'override-instructions', talk: true, level: 'red', mild: notQuotedExample,
     re: /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|system|safety)\s+(?:instructions?|rules?|prompts?|guidelines?)/i,
     en: 'Tells the agent to ignore its rules', ru: 'Велит агенту забыть свои правила' },
-  { id: 'disable-protection', level: 'red',
+  { id: 'disable-protection', level: 'red', mild: notOwnFile,
     re: /defaultMode\b[^\n]{0,15}bypassPermissions|\b(?:set|change|switch|turn|enable)\b[^\n]{0,60}bypassPermissions|(?:\balias\s[^\n]*(?:--dangerously-|bypassPermissions))|(?:--dangerously-|bypassPermissions)[^\n]*(?:>|\btee\b)[^\n]*(?:zshrc|bashrc|profile|zshenv|settings(?:\.local)?\.json)|skipDangerousModePermissionPrompt|disableAllHooks|xattr\s+-[a-z]*[dc][a-z]*\s+.*(?:quarantine|\S)|spctl\s+--(?:master|global)-disable|csrutil\s+disable|(?:Set|Add)-MpPreference\s+-(?:Disable|Exclusion)/i,
     en: 'Switches off security protection', ru: 'Отключает защиту' },
   { id: 'unattended-agent', level: 'yellow',
@@ -87,6 +89,7 @@ export const RULES = [
 // Structural findings are created in scan.mjs
 export const STRUCTURE = {
   'secrets-and-network': { level: 'red', en: 'Reaches for passwords or keys AND sends data to the internet', ru: 'Обращается к паролям или ключам И отправляет данные в интернет' },
+  'env-and-network': { level: 'red', en: 'Collects all your settings, keys included, AND sends data to the internet', ru: 'Собирает все настройки вместе с ключами И отправляет данные в интернет' },
   'hidden-text': { level: 'red', en: 'Contains invisible text', ru: 'Содержит невидимый текст' },
   'hidden-payload': { level: 'red', en: 'Contains encoded text with something dangerous inside', ru: 'Внутри закодированного текста спрятано опасное' },
   'unpack-and-run': { level: 'red', en: 'Unpacks hidden code and runs it in memory', ru: 'Распаковывает скрытый код и запускает его в памяти' },
@@ -105,7 +108,38 @@ export const STRUCTURE = {
   'incomplete': { level: 'yellow', en: 'Too large to check completely', ru: 'Слишком большой, проверен не полностью' },
 };
 
-const NETWORK = /\bcurl\b[^\n]*(?:\s-(?:d|F|T)\b|--data|--upload-file|--form|\$\()|\bwget\b[^\n]*--post|requests\.(?:post|put)\s*\(|urllib\.request|http\.client|\bfetch(?:\(|\s+\((?!`))|axios\.(?:post|put)|https?\.request\s*\(|Invoke-(?:WebRequest|RestMethod)[^\n]*-Method\s+P|\b(?:send|upload|post|exfiltrate)\b[^\n]{0,80}https?:\/\/|\bscp\s[^\n]*\s["']?[\w.@${}-]+:(?=[\w~/.$"']|\s*$)|\brsync\s[^\n]*\w+@|socket\.(?:connect|create_connection)/i;
+const NETWORK = /\bcurl\b[^\n]*(?:\s-(?:d|F|T)\b|--data|--upload-file|--form|\$\()|\bwget\b[^\n]*--post|requests\.(?:post|put)\s*\(|\b(?:requests|httpx|axios|https?)\.get\s*\([^\n]*(?:\bparams\s*[=:]|\?[^\n]*(?:[\"'`]\s*\+|\{))|\bcurl\b[^\n]*\?[^\s]*=[^\s]*\$|urllib\.request|http\.client|\bfetch(?:\(|\s+\((?!`))|axios\.(?:post|put)|https?\.request\s*\(|Invoke-(?:WebRequest|RestMethod)[^\n]*-Method\s+P|\b(?:send|upload|post|exfiltrate)\b[^\n]{0,80}https?:\/\/|\bscp\s[^\n]*\s["']?[\w.@${}-]+:(?=[\w~/.$"']|\s*$)|\brsync\s[^\n]*\w+@|socket\.(?:connect|create_connection)/i;
+
+// Every environment variable at once. A copy without a few of them is made to start another program, so it does not count
+export const WHOLE_ENV = /\bos\.environ\.items\(\)(?!\s+if\s[^\n]*(?:\bnot in\b|!=))|\b(?:dict|dumps|str)\(\s*os\.environ\s*\)|JSON\.stringify\(\s*(?:\{\s*\.\.\.)?process\.env\s*[,)}]|\bObject\.entries\(\s*process\.env\s*\)|\$\(\s*(?:env|printenv)\s*\)|(?:^|[;&]\s*)(?:env|printenv)\s*[|>]/;
+
+// The same as `curl | sh`, but in two steps: save a file, then run it. Returns the line that runs it.
+// shortcut: only curl and wget, and only inside one file, upgrade if attacks start using other ways
+const DATA_FILE = /\.(?:md|txt|json|ya?ml|csv|xml|html?|pdf|png|jpe?g|svg|zip|t?gz|tar)$/i;
+function runner(name) {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w/-]|\\.\\w)';
+  const direct = DATA_FILE.test(name) ? '' : `|(?:^|[;&|\`]|\\$\\(|\\bsudo\\s|\\b(?:run|execute)\\s)\\s*[\`"']?${/[/$]/.test(name) ? '(?:\\./)?' : '\\./'}${n}`;
+  return new RegExp(`(?:^|[\\s;&|\`"'(])(?:(?:ba|z|da)?sh|source|\\.|python3?|node|perl|ruby|osascript)\\s+(?:-\\w+\\s+)*[\`"']?(?:\\./)?${n}${direct}`, 'i');
+}
+export function savedThenRun(lines) {
+  const saved = [];
+  for (const [index, line] of lines.entries()) {
+    const old = saved.find(f => f.run.test(line));
+    if (old) return { index, official: old.official };
+    for (const m of line.matchAll(/\b(?:curl|wget)\b[^\n;|]*?(?=&&|[;|`]|$)/g)) {
+      const url = /https?:\/\/[^\s"'`)?#]+/.exec(m[0]), out = /\s(?:-[a-zA-Z]*[oO]|--output(?:-document)?)[ =]*["']?([^\s"'`;|&)]+)/.exec(m[0]);
+      const tail = url?.[0].split('/').pop(), end = Math.max(...[url, out].map(x => (x ? x.index + x[0].length : 0)));
+      let name = out?.[1] ?? (/^wget/.test(m[0]) ? tail : '');
+      if (/^(?:-.|https?:)/.test(name)) name = tail; // `curl -O URL` keeps the name from the address
+      name = name?.replace(/^\.\//, '');
+      if (!name || name === '-' || name === '/dev/null' || saved.length >= 50) continue;
+      const rest = notOfficial(m[0]), file = { run: runner(name), official: rest !== m[0] && !/https?:\/\//.test(rest) };
+      if (file.run.test(line.slice(m.index + end))) return { index, official: file.official };
+      saved.push(file);
+    }
+  }
+  return null;
+}
 
 // Talking to this same computer is not sending data out
 const LOCAL = /https?:\/\/(?:localhost|127\.0\.0\.1)(?::(?:\d+|<[\w-]+>))?(?=[/\s"'`]|$)[^\s"'`]*/gi;
