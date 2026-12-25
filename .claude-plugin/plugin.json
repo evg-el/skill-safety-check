@@ -1,6 +1,6 @@
 {
   "name": "skill-safety-check",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Checks agent skills automatically: before install, before first use, and at session start. Explains in plain words what a skill does.",
   "author": { "name": "evg-el", "url": "https://github.com/evg-el" },
   "repository": "https://github.com/evg-el/skill-safety-check",
